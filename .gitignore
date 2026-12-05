@@ -1,0 +1,22 @@
+# Local reference documentation (kept locally, not tracked)
+Scripting Documentation/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Dependencies & temporary files
+node_modules/
+*.log
+*.tmp
+*.bak
+.env
+.env.*
+*.local.json
+
+# Legacy root packages (artifacts live under dist/)
+/*.scripting
+/*.zip
