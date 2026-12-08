@@ -94,6 +94,7 @@ export function DashboardRootView({
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; message: string }>>({})
 
   const latest = useRef({ settings, connection })
+  latest.current = { settings, connection }
   const activity = useRef({ foreground: true, selected: true })
   const refresh = useRef<(force?: boolean, replace?: boolean) => Promise<void>>(async () => {})
   const action = useRef<AbortController | null>(null)
@@ -186,7 +187,7 @@ export function DashboardRootView({
             [query]: {
               reader,
               data: !auth && previous[query]?.reader === reader ? previous[query].data : undefined,
-              error: error instanceof MagpieApiError ? error.message : "暂时无法读取远程数据",
+              error: error instanceof Error && error.message ? error.message : "暂时无法读取远程数据",
             },
           }))
         })

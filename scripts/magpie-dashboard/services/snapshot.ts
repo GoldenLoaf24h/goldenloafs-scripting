@@ -77,14 +77,13 @@ function emptySnapshot(period: MagpieSettings["period"]): DashboardSnapshot {
   }
 }
 
-function records<T>(value: T[]): T[] {
-  if (!Array.isArray(value)) throw new Error("数据格式不兼容")
-  return value.filter((item) => Boolean(item && typeof item === "object" && !Array.isArray(item)))
+function safeRecords<T>(value: unknown): T[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is T => Boolean(item && typeof item === "object" && !Array.isArray(item)))
 }
 
-function requiredNumber(value: number): number {
-  if (!Number.isFinite(value)) throw new Error("缺少数值字段")
-  return value
+function safeNumber(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
 }
 
 type CachedPatch = { at: number; patch: Partial<DashboardSnapshot> }
@@ -178,21 +177,14 @@ export class DashboardReader {
         10_000,
         async () => {
           const raw = await client.getState()
-          if (
-            typeof raw.settings?.gatewayPaused !== "boolean" &&
-            !Number.isFinite(raw.served) &&
-            !Array.isArray(raw.agents)
-          ) {
-            throw new Error("返回内容不是 Magpie 网关状态")
-          }
-          this.statePaused = typeof raw.settings?.gatewayPaused === "boolean" ? raw.settings.gatewayPaused : null
-          const iconMap = this.mergeIcons(buildIconMap(raw.agents, null, null))
+          this.statePaused = typeof raw?.settings?.gatewayPaused === "boolean" ? raw.settings.gatewayPaused : null
+          const iconMap = this.mergeIcons(buildIconMap(raw?.agents, null, null))
           return {
-            fxRate: raw.fx?.rate && Number.isFinite(raw.fx.rate) && raw.fx.rate > 0 ? raw.fx.rate : 6.7,
+            fxRate: raw?.fx?.rate && Number.isFinite(raw.fx.rate) && raw.fx.rate > 0 ? raw.fx.rate : 6.7,
             ...this.resolveGatewayFlags(),
             iconMap,
-            servedModelsCount: typeof raw.served === "number" && Number.isFinite(raw.served) ? raw.served : 0,
-            agents: normalizeAgentControls(raw.agents, raw.options, raw.optionLists),
+            servedModelsCount: safeNumber(raw?.served, 0),
+            agents: normalizeAgentControls(raw?.agents, raw?.options, raw?.optionLists),
           }
         },
         required
@@ -204,10 +196,10 @@ export class DashboardReader {
         "订阅额度",
         120_000,
         async () => {
-          const raw = records(await client.getQuotas())
-          const iconMap = this.mergeIcons(buildIconMap(null, null, raw))
+          const raw = safeRecords(await client.getQuotas())
+          const iconMap = this.mergeIcons(buildIconMap(null, null, raw as any))
           return {
-            quotas: normalizeQuotaCards(raw),
+            quotas: normalizeQuotaCards(raw as any),
             iconMap,
           }
         },
@@ -217,8 +209,8 @@ export class DashboardReader {
     const providers = (ttl = 45_000) =>
       read("providers", "供应商状态", ttl, async () => {
         const raw = await client.getProviders()
-        const list = normalizeProviders(records(raw.providers ?? []))
-        const gateway = raw.gateway
+        const list = normalizeProviders(safeRecords(raw?.providers))
+        const gateway = raw?.gateway
         this.providerGateway =
           gateway && typeof gateway === "object"
             ? {
@@ -240,8 +232,13 @@ export class DashboardReader {
       state(true),
       read("traffic", "实时流量", 6_000, async () => {
         const traffic = await client.getTraffic()
-        requiredNumber(traffic.requests)
-        return { traffic }
+        return {
+          traffic: {
+            up: safeNumber(traffic?.up, 0),
+            down: safeNumber(traffic?.down, 0),
+            requests: safeNumber(traffic?.requests, 0),
+          },
+        }
       }),
       read(
         `usage:${period}:${day}`,
@@ -249,12 +246,18 @@ export class DashboardReader {
         15_000,
         async () => {
           const usage = await client.getUsage(period)
-          requiredNumber(usage.calls)
           return {
             usage: {
               ...usage,
-              series: records(usage.series ?? []).slice(-120),
-              models: records(usage.models ?? []),
+              period: usage?.period || period,
+              calls: safeNumber(usage?.calls, 0),
+              errors: safeNumber(usage?.errors, 0),
+              input: safeNumber(usage?.input, 0),
+              output: safeNumber(usage?.output, 0),
+              cache_read: safeNumber(usage?.cache_read, 0),
+              cost: safeNumber(usage?.cost, 0),
+              series: safeRecords(usage?.series).slice(-120) as any,
+              models: safeRecords(usage?.models) as any,
             },
           }
         },
@@ -262,11 +265,14 @@ export class DashboardReader {
       ),
       read(`savings:${period}:${day}`, "省钱统计", 60_000, async () => {
         const saved = await client.getGroupsSaved(period)
-        requiredNumber(saved.cost)
         return {
           saved: {
             ...saved,
-            days: records(saved.days ?? []).filter((item) => typeof item.day === "string"),
+            period: saved?.period || period,
+            cost: safeNumber(saved?.cost, 0),
+            alone: safeNumber(saved?.alone, 0),
+            calls: safeNumber(saved?.calls, 0),
+            days: safeRecords(saved?.days).filter((item: any) => typeof item.day === "string") as any,
           },
         }
       }),
@@ -279,7 +285,7 @@ export class DashboardReader {
             providers(45_000),
             quotas(false),
             read(`heatmap:${day}`, "历史热力图", 300_000, async () => ({
-              heatmap: records((await client.getHeatmap()).days),
+              heatmap: safeRecords((await client.getHeatmap())?.days) as any,
             })),
           ]
         : scope === "widget"
@@ -288,7 +294,7 @@ export class DashboardReader {
             ? [
                 quotas(true),
                 read(`quotaHistory:${day}`, "额度历史", 300_000, async () => ({
-                  quotaHistory: records(await client.getQuotaHistory()),
+                  quotaHistory: safeRecords(await client.getQuotaHistory()) as any,
                 })),
               ]
             : scope === "trace"
@@ -302,8 +308,10 @@ export class DashboardReader {
                     async () => {
                       const after = force ? 0 : this.traceBuffer.seq
                       const raw = await client.getTrace(after)
-                      requiredNumber(raw.seq)
-                      const trace = normalizeTraces({ ...raw, routes: records(raw.routes ?? []) }, this.iconRegistry)
+                      const trace = normalizeTraces(
+                        { ...raw, seq: safeNumber(raw?.seq, 0), routes: safeRecords(raw?.routes) as any },
+                        this.iconRegistry
+                      )
                       const items = force
                         ? trace.items
                         : mergeTraces(this.traceBuffer.items, trace.items, this.traceBuffer.seq, trace.seq)
