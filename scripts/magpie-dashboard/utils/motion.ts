@@ -41,42 +41,50 @@ function symmetricTransition(x: number, y: number) {
 }
 
 export const Motion = {
+  /** Primary card / hero state transitions with gentle overshoot & smooth settle */
   heroSpring(): Animation | undefined {
     return getCurve("hero", () =>
       Animation.spring({ response: 0.42, dampingFraction: 0.82, blendDuration: 0.12 })
     )
   },
 
+  /** Fluid spring for progress bars, circular rings, and vertical radar bars */
   fluidProgress(): Animation | undefined {
     return getCurve("progress", () =>
       Animation.spring({ response: 0.50, dampingFraction: 0.84, blendDuration: 0.10 })
     )
   },
 
+  /** Snappy spring for interactive expand/collapse and chevron rotation */
   disclosure(): Animation | undefined {
     return getCurve("disclosure", () =>
       Animation.spring({ response: 0.34, dampingFraction: 0.80, blendDuration: 0.08 })
     )
   },
 
+  /** Crisp tactile spring for toggles, chips, and subtle feedback */
   tactile(): Animation | undefined {
     return getCurve("tactile", () =>
       Animation.spring({ response: 0.28, dampingFraction: 0.78, blendDuration: 0.06 })
     )
   },
 
+  /** Smooth rolling numeric text transition */
   metricRoll(): Animation | undefined {
     return getCurve("metric", () => Animation.smooth({ duration: 0.34 }))
   },
 
+  /** Bidirectional slide + fade transition for disclosures */
   disclosureTransition() {
     return symmetricTransition(0, -6)
   },
 
+  /** Bidirectional top-down banner entrance & exit */
   bannerTransition() {
     return symmetricTransition(0, -10)
   },
 
+  /** Bidirectional horizontal panel swap */
   panelTransition(dx: number) {
     return symmetricTransition(dx, 0)
   },

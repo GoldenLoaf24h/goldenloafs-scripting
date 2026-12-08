@@ -70,6 +70,13 @@ function rgbToHex(r: number, g: number, b: number): Color {
   return `#${hex(r)}${hex(g)}${hex(b)}`
 }
 
+/**
+ * 100% -> 60% Emerald to Lime
+ *  60% -> 40% Lime to Yellow
+ *  40% -> 15% Yellow to Orange
+ *  15% -> 0%  Orange to Red
+ *  <=0%       System Gray
+ */
 export function remainingQuotaColor(
   remainingPercentage?: number | null,
   isExhausted?: boolean

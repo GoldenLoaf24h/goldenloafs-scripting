@@ -10,7 +10,7 @@
   "permissions": null,
   "color": "rgba(88, 86, 214, 1)",
   "name": "Magpie Dashboard",
-  "version": "3.0.0",
+  "version": "3.2.0",
   "description": "Magpie 远程监控与管控看板：原生多标签架构、液态玻璃总览、全窗口配额雷达、路由轨迹与上下文健康体检",
   "runInApp": true,
   "localizedNames": {

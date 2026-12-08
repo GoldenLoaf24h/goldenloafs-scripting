@@ -25,11 +25,12 @@ import type {
 } from "../models/types"
 import { providerFirstModel } from "../services/magpie_client"
 import {
-  formatClockHHMM,
+  formatClockHHMMSS,
   formatCount,
   formatCountdown,
   formatLatency,
   formatMoney,
+  formatTokensCompact,
   friendlyRoutingMode,
   maskIdentity,
   shortModelName,
@@ -37,11 +38,12 @@ import {
 import { hapticLight, hapticSelection, Motion, runWithSpring } from "../utils/motion"
 import { adaptiveProminentButtonStyle, adaptiveSecondaryButtonStyle, SystemTint, Type } from "../utils/theme"
 import { AgentModelPickerSheet } from "./AgentModelPickerSheet"
+import { CandidateProviderPoolSection, LiveRouteStage, mergeCandidateLadder } from "./LiveRouteStage"
 import { QuietEmptyState, StatTile, StatusDot, StatusPill } from "./Primitives"
 import { ProviderIcon } from "./ProviderIcon"
 import { insetListRowProps } from "./Surface"
 
-type TraceFilter = "all" | "rerouted" | "errors"
+type TraceFilter = "all" | "active" | "rerouted" | "errors"
 
 export function RoutingTab(props: {
   snapshot: DashboardSnapshot
@@ -52,6 +54,7 @@ export function RoutingTab(props: {
   providerTestStatus: Record<string, { ok: boolean; message: string }>
   onChangeSegment: (segment: RoutingSegmentId) => void
   onOpenGroupDetail: (group: MagpieGroupEntry, source: string) => void
+  onOpenTraceDetail: (trace: NormalizedTraceItem, source: string) => void
   onToggleGatewayPause: (pause: boolean) => void
   onLiftCooldown: (item: NormalizedCooldownItem) => void
   onSwitchAgentModel: (agent: NormalizedAgentControl, option: MagpieStateOption) => Promise<boolean>
@@ -60,7 +63,7 @@ export function RoutingTab(props: {
 }) {
   const { snapshot, settings, segment, zoomNamespace } = props
   const [traceFilter, setTraceFilter] = useState<TraceFilter>("all")
-  const [expandedTraceId, setExpandedTraceId] = useState<number | null>(null)
+  const [focusedTraceId, setFocusedTraceId] = useState<number | null>(null)
   const [editingAgentId, setEditingAgentId] = useState<string | null>(null)
   const discAnim = Motion.disclosure()
 
@@ -69,8 +72,26 @@ export function RoutingTab(props: {
     [snapshot.agents, editingAgentId]
   )
 
+  const activeInFlightCount = useMemo(
+    () => snapshot.traces.filter((t) => !t.done).length,
+    [snapshot.traces]
+  )
+
+  const stageTrace = useMemo(() => {
+    if (focusedTraceId !== null) {
+      const found = snapshot.traces.find((t) => t.id === focusedTraceId)
+      if (found) return found
+    }
+    // Prefer an active in-flight trace if one exists; otherwise the newest trace
+    return snapshot.traces.find((t) => !t.done) || snapshot.traces[0] || null
+  }, [snapshot.traces, focusedTraceId])
+
+  const isPinnedHistory = Boolean(focusedTraceId !== null && stageTrace && stageTrace.id === focusedTraceId)
+  const stageCandidates = useMemo(() => (stageTrace ? mergeCandidateLadder(stageTrace) : []), [stageTrace])
+
   const filteredTraces = useMemo(() => {
-    const list = snapshot.traces.slice(0, 40)
+    const list = snapshot.traces.slice(0, 50)
+    if (traceFilter === "active") return list.filter((t) => !t.done)
     if (traceFilter === "rerouted") return list.filter((t) => t.rerouted)
     if (traceFilter === "errors") return list.filter((t) => t.isError)
     return list
@@ -118,12 +139,40 @@ export function RoutingTab(props: {
 
       {segment === "trace" ? (
         <>
+          {/* 核心：iOS 原生实时路由拓扑舞台 */}
+          <Section>
+            <VStack {...insetListRowProps()}>
+              <LiveRouteStage
+                snapshot={snapshot}
+                settings={settings}
+                trace={stageTrace}
+                candidates={stageCandidates}
+                isPinnedHistory={isPinnedHistory}
+                activeInFlightCount={activeInFlightCount}
+                zoomNamespace={zoomNamespace}
+                onClearPinnedHistory={() => setFocusedTraceId(null)}
+                onOpenTraceDetail={props.onOpenTraceDetail}
+              />
+            </VStack>
+          </Section>
+
+          {/* 合并相同提供商后的候选顺位池（原生 List 虚拟化，120Hz 零卡顿） */}
+          {stageTrace ? (
+            <CandidateProviderPoolSection snapshot={snapshot} candidates={stageCandidates} />
+          ) : null}
+
+          {/* 4-Metric 实时遥测条 + 轨迹筛选 */}
           <Section>
             <HStack spacing={8} {...insetListRowProps()}>
               <StatTile
-                label="近期请求"
+                label="总请求"
                 value={formatCount(snapshot.traceTotals.requests || snapshot.traces.length)}
                 color={SystemTint.accent}
+              />
+              <StatTile
+                label="进行中"
+                value={formatCount(activeInFlightCount)}
+                color={activeInFlightCount > 0 ? SystemTint.info : "secondaryLabel"}
               />
               <StatTile
                 label="自动改路"
@@ -131,12 +180,12 @@ export function RoutingTab(props: {
                 color={snapshot.traceTotals.rerouted > 0 ? SystemTint.warn : SystemTint.good}
               />
               <StatTile
-                label="异常失败"
+                label="异常"
                 value={formatCount(snapshot.traceTotals.errors)}
                 color={snapshot.traceTotals.errors > 0 ? SystemTint.danger : SystemTint.good}
               />
             </HStack>
-            <VStack {...insetListRowProps()} padding={{ top: 6 }}>
+            <VStack {...insetListRowProps()} padding={{ top: 8 }}>
               <Picker
                 title="轨迹筛选"
                 pickerStyle="segmented"
@@ -147,87 +196,167 @@ export function RoutingTab(props: {
                 }}
               >
                 <Text tag="all">全部</Text>
+                <Text tag="active">{activeInFlightCount > 0 ? `进行中(${activeInFlightCount})` : "进行中"}</Text>
                 <Text tag="rerouted">已改路</Text>
                 <Text tag="errors">异常</Text>
               </Picker>
             </VStack>
           </Section>
 
-          <Section header={<Text>请求流 · 轻点展开上游尝试链</Text>}>
+          {/* 实时请求流：轻点行置顶到上方拓扑舞台回放，点右侧进入二级链路诊断 */}
+          <Section
+            header={
+              <HStack>
+                <Text>实时请求流 · 轻点置顶拓扑回放</Text>
+                <Spacer />
+                <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                  {`${filteredTraces.length} 条`}
+                </Text>
+              </HStack>
+            }
+          >
             {filteredTraces.length > 0 ? (
               filteredTraces.map((trace) => {
-                const open = expandedTraceId === trace.id
+                const isFocused = stageTrace?.id === trace.id
                 const dotColor = trace.isError
                   ? SystemTint.danger
                   : !trace.done
-                    ? SystemTint.accent
+                    ? SystemTint.info
                     : trace.rerouted
                       ? SystemTint.warn
                       : SystemTint.good
+                const detailSource = `trace-row:${trace.id}`
+                const metaParts = [
+                  formatClockHHMMSS(trace.time),
+                  trace.groupName ? trace.groupName : trace.agent,
+                  trace.tokens > 0 ? `${formatTokensCompact(trace.tokens)} tok` : "",
+                  trace.costUsd > 0 ? formatMoney(trace.costUsd, settings.currency, snapshot.fxRate) : "",
+                ].filter(Boolean)
+
                 return (
-                  <VStack
+                  <HStack
                     key={trace.id}
-                    alignment="leading"
-                    spacing={0}
-                    animation={discAnim ? { animation: discAnim, value: open } : undefined}
+                    alignment="center"
+                    spacing={8}
+                    padding={{ vertical: 3 }}
+                    frame={{ maxWidth: "infinity" }}
                   >
                     <Button
                       buttonStyle="plain"
+                      frame={{ maxWidth: "infinity", alignment: "leading" }}
                       action={() => {
                         hapticSelection()
                         runWithSpring(
-                          () => setExpandedTraceId((cur) => (cur === trace.id ? null : trace.id)),
-                          discAnim
+                          () => setFocusedTraceId((cur: number | null) => (cur === trace.id ? null : trace.id)),
+                          Motion.heroSpring()
                         )
                       }}
                     >
-                      <HStack spacing={9} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                        <StatusDot color={dotColor} size={6} />
-                        <ProviderIcon
-                          id={trace.agent}
-                          icon={trace.agentIcon || snapshot.iconMap[trace.agent]}
-                          name={trace.agent}
-                          size={28}
-                        />
+                      <HStack spacing={8} alignment="center" frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                        <StatusDot color={dotColor} size={isFocused ? 8 : 6} />
+                        <HStack spacing={3} alignment="center">
+                          <ProviderIcon
+                            id={trace.agent}
+                            icon={trace.agentIcon || snapshot.iconMap[trace.agent]}
+                            name={trace.agent}
+                            size={24}
+                          />
+                          <Image systemName="arrow.right" font={8} foregroundStyle="tertiaryLabel" />
+                          <ProviderIcon
+                            id={trace.order?.[0]?.provider || trace.provider}
+                            icon={snapshot.iconMap[trace.order?.[0]?.provider || ""] || trace.providerIcon || snapshot.iconMap[trace.provider]}
+                            name={trace.order?.[0]?.name || trace.provider || trace.servedModel}
+                            size={24}
+                          />
+                        </HStack>
+
                         <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                          <Text font={Type.subhead} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
-                            {shortModelName(trace.servedModel)}
-                          </Text>
-                          <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={1}>
-                            {`${trace.agent} · ${formatClockHHMM(trace.time)}${trace.rerouted ? " · 已改路" : ""}${trace.costUsd > 0 ? ` · ${formatMoney(trace.costUsd, settings.currency, snapshot.fxRate)}` : ""}`}
+                          <HStack spacing={5} alignment="center">
+                            <Text
+                              font={Type.subhead}
+                              fontWeight={isFocused ? "bold" : "semibold"}
+                              foregroundStyle={isFocused ? SystemTint.accent : "label"}
+                              lineLimit={1}
+                            >
+                              {shortModelName(trace.servedModel)}
+                            </Text>
+                            {trace.effort ? (
+                              <Text
+                                font={9.5}
+                                foregroundStyle="secondaryLabel"
+                                padding={{ horizontal: 4.5, vertical: 1 }}
+                                background={<Capsule fill={SystemTint.badgeBg} />}
+                                lineLimit={1}
+                              >
+                                {trace.effort}
+                              </Text>
+                            ) : null}
+                            {trace.rerouted ? (
+                              <Text
+                                font={9.5}
+                                fontWeight="semibold"
+                                foregroundStyle={SystemTint.warn}
+                                padding={{ horizontal: 4.5, vertical: 1 }}
+                                background={<Capsule fill={SystemTint.warn} opacity={0.14} />}
+                                lineLimit={1}
+                              >
+                                {`×${trace.tries.length}`}
+                              </Text>
+                            ) : null}
+                          </HStack>
+                          <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+                            {metaParts.join(" · ")}
                           </Text>
                         </VStack>
-                        <Text
-                          font={Type.caption}
-                          monospacedDigit={true}
-                          foregroundStyle={trace.isError ? dotColor : "secondaryLabel"}
-                          lineLimit={1}
-                        >
-                          {trace.done ? formatLatency(trace.ms) : "进行中"}
-                        </Text>
-                        <Image
-                          systemName="chevron.down"
-                          font={11}
-                          foregroundStyle="secondaryLabel"
-                          rotationEffect={open ? -180 : 0}
-                        />
+
+                        <VStack alignment="trailing" spacing={2}>
+                          <Text
+                            font={Type.caption}
+                            fontWeight={!trace.done || trace.isError ? "semibold" : "medium"}
+                            monospacedDigit={true}
+                            foregroundStyle={!trace.done || trace.isError ? dotColor : "secondaryLabel"}
+                            lineLimit={1}
+                          >
+                            {trace.done ? formatLatency(trace.ms) : "流式中"}
+                          </Text>
+                          {isFocused ? (
+                            <Text font={9.5} fontWeight="semibold" foregroundStyle={SystemTint.accent}>
+                              {isPinnedHistory ? "回放中" : "实时主视图"}
+                            </Text>
+                          ) : null}
+                        </VStack>
                       </HStack>
                     </Button>
-                    {open ? <TraceDetailBlock trace={trace} /> : null}
-                  </VStack>
+
+                    <Button
+                      buttonStyle="plain"
+                      matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: detailSource } : undefined}
+                      action={() => {
+                        hapticLight()
+                        props.onOpenTraceDetail(trace, detailSource)
+                      }}
+                    >
+                      <Image
+                        systemName="chevron.right.circle.fill"
+                        font={17}
+                        foregroundStyle={isFocused ? SystemTint.accent : "tertiaryLabel"}
+                      />
+                    </Button>
+                  </HStack>
                 )
               })
             ) : (
               <QuietEmptyState
                 systemImage="point.3.connected.trianglepath.dotted"
                 title={traceFilter === "all" ? "暂无路由轨迹" : "该筛选下暂无记录"}
-                message="Agent 通过 Magpie 发起请求后会实时展示在此。"
+                message="Agent 通过 Magpie 发起请求后会以 2 秒级频率实时呈现于此。"
               />
             )}
           </Section>
         </>
       ) : (
         <>
+          {/* 网关总控 */}
           <Section header={<Text>远程网关总控</Text>}>
             <HStack alignment="center" spacing={10}>
               <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
@@ -286,6 +415,7 @@ export function RoutingTab(props: {
             </HStack>
           </Section>
 
+          {/* 冷却通道 */}
           <Section
             header={
               <HStack>
@@ -336,6 +466,7 @@ export function RoutingTab(props: {
             )}
           </Section>
 
+          {/* Agent 模型切换 */}
           <Section header={<Text>Agent 模型远程切换</Text>}>
             {snapshot.agents.length === 0 ? (
               <QuietEmptyState
@@ -385,6 +516,7 @@ export function RoutingTab(props: {
             )}
           </Section>
 
+          {/* 智能路由组（点击缩放进入二级成员顺位页） */}
           {snapshot.groups.length > 0 ? (
             <Section header={<Text>{`智能路由组 (${snapshot.groups.length}) · 轻点查看顺位`}</Text>}>
               {snapshot.groups.map((grp) => {
@@ -430,6 +562,7 @@ export function RoutingTab(props: {
             </Section>
           ) : null}
 
+          {/* 供应商测活 */}
           {snapshot.providers.length > 0 ? (
             <Section header={<Text>{`供应商一键测活 (${snapshot.providers.length})`}</Text>}>
               {snapshot.providers.slice(0, 12).map((prov) => {
@@ -471,41 +604,5 @@ export function RoutingTab(props: {
         </>
       )}
     </>
-  )
-}
-
-function TraceDetailBlock({ trace }: { trace: NormalizedTraceItem }) {
-  const attempts = trace.tries.slice(0, 10)
-  return (
-    <VStack
-      alignment="leading"
-      spacing={6}
-      padding={{ top: 6, bottom: 6, leading: 38, trailing: 4 }}
-      frame={{ maxWidth: "infinity", alignment: "leading" }}
-      transition={Motion.disclosureTransition()}
-    >
-      <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={2}>
-        {`目标：${shortModelName(trace.requestedModel)}${trace.groupName ? ` · 路由组 ${trace.groupName}` : ""}`}
-      </Text>
-      {attempts.map((attempt, idx) => {
-        const failed = Boolean(attempt.error) || (attempt.status ?? 0) >= 400
-        return (
-          <HStack key={idx} spacing={6} frame={{ maxWidth: "infinity" }}>
-            <Text font={Type.caption} foregroundStyle={failed ? SystemTint.danger : "label"} lineLimit={1}>
-              {`${idx + 1}. ${shortModelName(attempt.served || attempt.model || attempt.id)}`}
-            </Text>
-            <Spacer />
-            <Text font="caption2" foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
-              {`${attempt.status || "—"} · ${formatLatency(attempt.ms ?? 0)}`}
-            </Text>
-          </HStack>
-        )
-      })}
-      {attempts.length === 0 ? (
-        <Text font={Type.caption} foregroundStyle="secondaryLabel">
-          {trace.done ? (trace.status ? `HTTP ${trace.status}` : "暂无上游响应状态") : "等待上游响应..."}
-        </Text>
-      ) : null}
-    </VStack>
   )
 }
