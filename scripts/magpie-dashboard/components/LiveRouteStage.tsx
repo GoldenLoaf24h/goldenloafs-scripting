@@ -10,7 +10,6 @@ import {
   Text,
   VStack,
   ZStack,
-  gradient,
   useEffect,
   useMemo,
   useState,
@@ -33,9 +32,10 @@ import {
   shortModelName,
 } from "../utils/format"
 import { hapticLight, hapticSelection, Motion, runWithSpring } from "../utils/motion"
-import { Radius, SystemTint, Type } from "../utils/theme"
+import { heroAccentGradient, Radius, remainingQuotaColor, SystemTint, Type } from "../utils/theme"
+import { QuotaProgressBar } from "./Primitives"
 import { ProviderIcon } from "./ProviderIcon"
-import { HeroGlassCard } from "./Surface"
+import { Hairline, HeroGlassCard } from "./Surface"
 
 type CandidateStatus = "running" | "success" | "failed" | "standby"
 
@@ -56,7 +56,7 @@ export interface ProviderCandidateGroup {
   groupKey: string
   providerId: string
   displayName: string
-  modelLabel: string
+  modelSummary: string
   firstRank: number
   lastRank: number
   items: MergedCandidate[]
@@ -181,8 +181,9 @@ export function mergeCandidateLadder(trace: NormalizedTraceItem): MergedCandidat
 }
 
 /**
- * Group identical (provider + model) candidates in priority order so 55 raw accounts
- * collapse into ~6-8 clean, structured Provider Pool groups.
+ * Strictly merge candidates by Provider (displayName / providerId),
+ * e.g. all ChatGPT models/accounts fold into one clean "ChatGPT" group,
+ * all WorkBuddy accounts fold into one "WorkBuddy" group, preserving priority order.
  */
 export function groupCandidatesByProvider(candidates: MergedCandidate[]): ProviderCandidateGroup[] {
   const map = new Map<string, ProviderCandidateGroup>()
@@ -196,21 +197,21 @@ export function groupCandidatesByProvider(candidates: MergedCandidate[]): Provid
   }
 
   for (const cand of candidates) {
-    const key = `${cand.providerId.toLowerCase()}::${cand.displayName.toLowerCase()}::${cand.modelLabel.toLowerCase()}`
-    let grp = map.get(key)
+    const providerKey = (cand.displayName || cand.providerId || "unknown").trim().toLowerCase()
+    let grp = map.get(providerKey)
     if (!grp) {
       grp = {
-        groupKey: `${key}::${cand.rank}`,
+        groupKey: `${providerKey}::${cand.rank}`,
         providerId: cand.providerId,
         displayName: cand.displayName,
-        modelLabel: cand.modelLabel,
+        modelSummary: cand.modelLabel,
         firstRank: cand.rank,
         lastRank: cand.rank,
         items: [],
         status: cand.status,
         bestTry: cand.status !== "standby" ? cand : undefined,
       }
-      map.set(key, grp)
+      map.set(providerKey, grp)
       ordered.push(grp)
     }
     grp.items.push(cand)
@@ -226,6 +227,12 @@ export function groupCandidatesByProvider(candidates: MergedCandidate[]): Provid
   }
 
   for (const grp of ordered) {
+    const uniqueModels = [...new Set(grp.items.map((i) => i.modelLabel).filter(Boolean))]
+    grp.modelSummary =
+      uniqueModels.length <= 2
+        ? uniqueModels.join(" · ")
+        : `${uniqueModels[0]} 等 ${uniqueModels.length} 模型`
+
     const usedVals = grp.items
       .map((i) => i.usedPercent)
       .filter((v): v is number => typeof v === "number" && Number.isFinite(v))
@@ -237,89 +244,10 @@ export function groupCandidatesByProvider(candidates: MergedCandidate[]): Provid
   return ordered
 }
 
-// ---------- Isolated Zero-Jank Leaf Animators ----------
+// ---------- Silky Isolated Leaf Animators ----------
 
 function LiveBeaconDot(props: { color: Color; active: boolean; reduceMotion: boolean }) {
   const { color, active, reduceMotion } = props
-  const [pulse, setPulse] = useState(false)
-
-  useEffect(() => {
-    if (!active || reduceMotion) {
-      setPulse(false)
-      return
-    }
-    const id = setInterval(() => setPulse((p: boolean) => !p), 760)
-    return () => clearInterval(id)
-  }, [active, reduceMotion])
-
-  const anim = reduceMotion ? undefined : Motion.heroSpring()
-  return (
-    <ZStack frame={{ width: 14, height: 14 }}>
-      <Circle
-        fill={color}
-        opacity={active ? (pulse ? 0.36 : 0.12) : 0.16}
-        scaleEffect={active && pulse ? 1.65 : 1.0}
-        animation={anim ? { animation: anim, value: pulse } : undefined}
-      />
-      <Circle fill={color} frame={{ width: 7, height: 7 }} />
-    </ZStack>
-  )
-}
-
-function LiveFlowBeam(props: { color: Color; active: boolean; reduceMotion: boolean; phaseOffset?: number }) {
-  const { color, active, reduceMotion, phaseOffset = 0 } = props
-  const [phase, setPhase] = useState(phaseOffset)
-
-  useEffect(() => {
-    if (!active || reduceMotion) return
-    const id = setInterval(() => setPhase((p: number) => (p + 1) % 4), 460)
-    return () => clearInterval(id)
-  }, [active, reduceMotion])
-
-  const dots = [0, 1, 2, 3]
-  const anim = reduceMotion ? undefined : Motion.metricRoll()
-
-  return (
-    <ZStack alignment="center" frame={{ maxWidth: "infinity", height: 20 }}>
-      <Capsule
-        fill={color}
-        opacity={active ? 0.30 : 0.22}
-        frame={{ maxWidth: "infinity", height: 2.5 }}
-      />
-      <HStack spacing={6} alignment="center">
-        {dots.map((idx) => {
-          const head = active && idx === phase
-          const trail = active && idx === (phase + 3) % 4
-          return (
-            <Circle
-              key={idx}
-              fill={color}
-              frame={{ width: 5, height: 5 }}
-              scaleEffect={head ? 1.45 : trail ? 1.1 : 0.82}
-              opacity={active ? (head ? 1 : trail ? 0.65 : 0.28) : 0.45}
-              animation={anim ? { animation: anim, value: phase } : undefined}
-            />
-          )
-        })}
-        <Image
-          systemName="chevron.right"
-          font={9.5}
-          fontWeight="bold"
-          foregroundStyle={color}
-          opacity={active ? 0.95 : 0.6}
-        />
-      </HStack>
-    </ZStack>
-  )
-}
-
-function LiveHubBadge(props: {
-  color: Color
-  active: boolean
-  rerouted: boolean
-  reduceMotion: boolean
-}) {
-  const { color, active, rerouted, reduceMotion } = props
   const [pulse, setPulse] = useState(false)
 
   useEffect(() => {
@@ -333,60 +261,105 @@ function LiveHubBadge(props: {
 
   const anim = reduceMotion ? undefined : Motion.heroSpring()
   return (
-    <ZStack frame={{ width: 48, height: 48 }}>
+    <ZStack frame={{ width: 14, height: 14 }}>
       <Circle
         fill={color}
-        opacity={active ? (pulse ? 0.24 : 0.08) : 0.12}
-        scaleEffect={active && pulse ? 1.2 : 1.0}
+        opacity={active ? (pulse ? 0.42 : 0.10) : 0.18}
+        scaleEffect={active && pulse ? 1.75 : 1.0}
+        animation={anim ? { animation: anim, value: pulse } : undefined}
+      />
+      <Circle fill={color} frame={{ width: 7, height: 7 }} />
+    </ZStack>
+  )
+}
+
+/**
+ * Smooth sweeping fiber-optic beam: a luminous capsule glides across a subtle conduit track.
+ */
+function LiveSweepConduit(props: { color: Color; active: boolean; reduceMotion: boolean; reverseDelay?: boolean }) {
+  const { color, active, reduceMotion, reverseDelay = false } = props
+  const [phase, setPhase] = useState(reverseDelay ? 1 : 0)
+
+  useEffect(() => {
+    if (!active || reduceMotion) {
+      setPhase(0)
+      return
+    }
+    const id = setInterval(() => setPhase((p: number) => (p === 0 ? 1 : 0)), 780)
+    return () => clearInterval(id)
+  }, [active, reduceMotion])
+
+  const anim = reduceMotion ? undefined : Motion.fluidProgress()
+
+  return (
+    <ZStack alignment="center" frame={{ maxWidth: "infinity", height: 18 }}>
+      <Capsule
+        fill={color}
+        opacity={active ? 0.24 : 0.18}
+        frame={{ maxWidth: "infinity", height: 3 }}
+      />
+      {active ? (
+        <Capsule
+          fill={color}
+          frame={{ width: 22, height: 4 }}
+          offset={{ x: phase === 1 ? 14 : -14, y: 0 }}
+          opacity={phase === 1 ? 0.95 : 0.45}
+          animation={anim ? { animation: anim, value: phase } : undefined}
+        />
+      ) : (
+        <Image
+          systemName="chevron.right"
+          font={9}
+          fontWeight="bold"
+          foregroundStyle={color}
+          opacity={0.55}
+        />
+      )}
+    </ZStack>
+  )
+}
+
+function LiveMagpieHub(props: { color: Color; active: boolean; reduceMotion: boolean }) {
+  const { color, active, reduceMotion } = props
+  const [pulse, setPulse] = useState(false)
+
+  useEffect(() => {
+    if (!active || reduceMotion) {
+      setPulse(false)
+      return
+    }
+    const id = setInterval(() => setPulse((p: boolean) => !p), 900)
+    return () => clearInterval(id)
+  }, [active, reduceMotion])
+
+  const anim = reduceMotion ? undefined : Motion.heroSpring()
+  return (
+    <ZStack frame={{ width: 50, height: 50 }}>
+      <Circle
+        fill={color}
+        opacity={active ? (pulse ? 0.26 : 0.08) : 0.12}
+        scaleEffect={active && pulse ? 1.24 : 0.98}
         animation={anim ? { animation: anim, value: pulse } : undefined}
       />
       <Circle
         fill={SystemTint.surface}
         stroke={{ shapeStyle: color, strokeStyle: { lineWidth: 1.5 } }}
-        frame={{ width: 38, height: 38 }}
+        frame={{ width: 40, height: 40 }}
       />
-      <Image
-        systemName={rerouted ? "arrow.triangle.branch" : "point.3.connected.trianglepath.dotted"}
-        font={15}
-        fontWeight="semibold"
-        foregroundStyle={color}
-      />
+      <ProviderIcon id="magpie" icon="magpie" name="Magpie" size={26} />
     </ZStack>
   )
 }
 
-function crispCardTint(state: "running" | "rerouted" | "error" | "ok") {
-  if (state === "error") {
-    return gradient("linear", {
-      colors: [{ color: "#FF3B30", opacity: 0.11 }, { color: "#FF9500", opacity: 0.03 }, { color: "clear" }],
-      startPoint: "topLeading",
-      endPoint: "bottomTrailing",
-    })
-  }
-  if (state === "rerouted") {
-    return gradient("linear", {
-      colors: [{ color: "#FF9500", opacity: 0.11 }, { color: "#5856D6", opacity: 0.03 }, { color: "clear" }],
-      startPoint: "topLeading",
-      endPoint: "bottomTrailing",
-    })
-  }
-  if (state === "running") {
-    return gradient("linear", {
-      colors: [{ color: "#34C759", opacity: 0.12 }, { color: "#007AFF", opacity: 0.04 }, { color: "clear" }],
-      startPoint: "topLeading",
-      endPoint: "bottomTrailing",
-    })
-  }
-  return gradient("linear", {
-    colors: [{ color: "#5856D6", opacity: 0.09 }, { color: "#007AFF", opacity: 0.03 }, { color: "clear" }],
-    startPoint: "topLeading",
-    endPoint: "bottomTrailing",
-  })
+function stageHeroFill(state: "running" | "rerouted" | "error" | "ok") {
+  if (state === "error") return heroAccentGradient("#FF3B30")
+  if (state === "rerouted") return heroAccentGradient("#FF9500")
+  if (state === "running") return heroAccentGradient("#34C759")
+  return heroAccentGradient("#5856D6")
 }
 
 /**
- * Compact, bright, zero-jank Hero Topology Stage card.
- * Keeps all animations isolated in tiny leaf nodes so the parent card never stutters.
+ * Bespoke Dark/Light adaptive Live Telemetry Command Deck.
  */
 export function LiveRouteStage(props: {
   snapshot: DashboardSnapshot
@@ -424,63 +397,62 @@ export function LiveRouteStage(props: {
 
   if (!trace) {
     return (
-      <HeroGlassCard fill={crispCardTint("ok")} padding={16} spacing={12}>
+      <HeroGlassCard fill={stageHeroFill("ok")} padding={16} spacing={14}>
         <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-          <HStack spacing={6} alignment="center">
+          <HStack spacing={7} alignment="center">
             <LiveBeaconDot color={SystemTint.good} active={true} reduceMotion={reduceMotion} />
-            <Text font={Type.subhead} fontWeight="semibold" foregroundStyle="label">
+            <Text font={Type.subhead} fontWeight="bold" foregroundStyle="label">
               实时路由雷达 · 待机监听中
             </Text>
           </HStack>
           <Spacer />
           <Text
             font={Type.micro}
-            fontWeight="medium"
-            foregroundStyle="secondaryLabel"
-            padding={{ horizontal: 8, vertical: 3 }}
+            fontWeight="semibold"
+            foregroundStyle={SystemTint.accent}
+            padding={{ horizontal: 8, vertical: 3.5 }}
             background={<Capsule fill={SystemTint.badgeBg} />}
           >
             2s 自动追踪
           </Text>
         </HStack>
 
-        <HStack alignment="center" spacing={6} padding={{ vertical: 6 }} frame={{ maxWidth: "infinity" }}>
-          <VStack alignment="center" spacing={5} frame={{ width: 84 }}>
-            <ZStack frame={{ width: 38, height: 38 }}>
-              <RoundedRectangle cornerRadius={11} fill={SystemTint.badgeBg} />
-              <Image systemName="terminal" font={16} foregroundStyle="secondaryLabel" />
+        <HStack alignment="center" spacing={10} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity" }}>
+          <VStack alignment="center" spacing={5} frame={{ width: 82 }}>
+            <ZStack frame={{ width: 42, height: 42 }}>
+              <RoundedRectangle cornerRadius={12} style="continuous" fill={SystemTint.badgeBg} />
+              <Image systemName="terminal" font={17} foregroundStyle="secondaryLabel" />
             </ZStack>
             <Text font={Type.micro} foregroundStyle="secondaryLabel" lineLimit={1}>
               Agent
             </Text>
           </VStack>
-          <LiveFlowBeam color={SystemTint.accent} active={false} reduceMotion={reduceMotion} />
+          <LiveSweepConduit color={SystemTint.accent} active={false} reduceMotion={reduceMotion} />
           <VStack alignment="center" spacing={4} frame={{ width: 64 }}>
-            <LiveHubBadge color={SystemTint.accent} active={false} rerouted={false} reduceMotion={reduceMotion} />
+            <LiveMagpieHub color={SystemTint.accent} active={false} reduceMotion={reduceMotion} />
             <Text font={Type.micro} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
               Magpie
             </Text>
           </VStack>
-          <LiveFlowBeam color={SystemTint.good} active={false} reduceMotion={reduceMotion} phaseOffset={2} />
-          <VStack alignment="center" spacing={5} frame={{ width: 84 }}>
-            <ZStack frame={{ width: 38, height: 38 }}>
-              <RoundedRectangle cornerRadius={11} fill={SystemTint.badgeBg} />
-              <Image systemName="cpu" font={16} foregroundStyle="secondaryLabel" />
+          <LiveSweepConduit color={SystemTint.good} active={false} reduceMotion={reduceMotion} reverseDelay={true} />
+          <VStack alignment="center" spacing={5} frame={{ width: 82 }}>
+            <ZStack frame={{ width: 42, height: 42 }}>
+              <RoundedRectangle cornerRadius={12} style="continuous" fill={SystemTint.badgeBg} />
+              <Image systemName="cpu" font={17} foregroundStyle="secondaryLabel" />
             </ZStack>
             <Text font={Type.micro} foregroundStyle="secondaryLabel" lineLimit={1}>
-              上游模型池
+              上游池
             </Text>
           </VStack>
         </HStack>
 
         <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={2}>
-          当 Codex、Claude Code 或其他 Agent 发起请求时，将实时呈现流量路径、自动改路与供应商候选池。
+          当 Codex、Claude Code 或其他 Agent 发起请求时，将实时呈现流量路径、自动改路与供应商池状态。
         </Text>
       </HeroGlassCard>
     )
   }
 
-  // Resolve the true winning upstream provider (fixes Codex icon showing for Antigravity/Gemini)
   const winnerCandidate =
     candidates.find((c) => c.status === "running") ||
     candidates.find((c) => c.status === "success") ||
@@ -493,7 +465,9 @@ export function LiveRouteStage(props: {
   const narrative = buildDecisionNarrative(trace, settings.currency, snapshot.fxRate)
   const detailSource = `trace-stage:${trace.id}`
   const statusBadgeText = !trace.done
-    ? "流式生成中"
+    ? activeInFlightCount > 1
+      ? `${activeInFlightCount} 路并发 · 2s`
+      : "流式执行中"
     : trace.isError
       ? `HTTP ${trace.status || "ERR"}`
       : trace.rerouted
@@ -501,19 +475,20 @@ export function LiveRouteStage(props: {
         : `HTTP ${trace.status || 200}`
 
   const swapAnim = reduceMotion ? undefined : Motion.heroSpring()
+  const roll = Motion.metricRoll()
 
   return (
-    <HeroGlassCard fill={crispCardTint(stageState)} padding={15} spacing={12}>
-      {/* Header Status Bar */}
+    <HeroGlassCard fill={stageHeroFill(stageState)} padding={16} spacing={14}>
+      {/* Top Status & Action Bar */}
       <HStack alignment="center" spacing={8} frame={{ maxWidth: "infinity" }}>
-        <HStack spacing={6} alignment="center">
+        <HStack spacing={7} alignment="center">
           <LiveBeaconDot color={accentColor} active={isRunning || !isPinnedHistory} reduceMotion={reduceMotion} />
           <Text font={Type.caption} fontWeight="bold" foregroundStyle="label" lineLimit={1}>
             {isPinnedHistory
               ? `轨迹回放 · ${formatClockHHMMSS(trace.time)}`
               : isRunning
                 ? "LIVE · 实时路由执行中"
-                : `最新轨迹 · ${formatClockHHMMSS(trace.time)}`}
+                : `最新路由 · ${formatClockHHMMSS(trace.time)}`}
           </Text>
         </HStack>
         <Spacer />
@@ -529,7 +504,7 @@ export function LiveRouteStage(props: {
               spacing={4}
               alignment="center"
               padding={{ horizontal: 9, vertical: 4 }}
-              background={<Capsule fill={SystemTint.accent} opacity={0.14} />}
+              background={<Capsule fill={SystemTint.accent} opacity={0.18} />}
             >
               <Image systemName="dot.radiowaves.left.and.right" font={10} foregroundStyle={SystemTint.accent} />
               <Text font={Type.micro} fontWeight="semibold" foregroundStyle={SystemTint.accent}>
@@ -544,167 +519,153 @@ export function LiveRouteStage(props: {
             foregroundStyle={accentColor}
             monospacedDigit={true}
             padding={{ horizontal: 9, vertical: 4 }}
-            background={<Capsule fill={accentColor} opacity={0.14} />}
+            background={<Capsule fill={accentColor} opacity={0.16} />}
           >
-            {activeInFlightCount > 0 ? `${activeInFlightCount} 路并发 · 2s` : statusBadgeText}
+            {statusBadgeText}
           </Text>
         )}
       </HStack>
 
-      {/* 3-Node Crisp Topology Graph */}
+      {/* Architectural Horizontal Route Flow */}
       <HStack
         alignment="center"
-        spacing={4}
+        spacing={8}
         padding={{ vertical: 2 }}
         frame={{ maxWidth: "infinity" }}
         animation={swapAnim ? { animation: swapAnim, value: trace.id } : undefined}
       >
-        {/* Left Node: Agent */}
-        <VStack
-          alignment="center"
-          spacing={5}
-          padding={{ horizontal: 6, vertical: 9 }}
-          frame={{ width: 92 }}
-          background={
-            <RoundedRectangle
-              cornerRadius={Radius.inner}
-              style="continuous"
-              fill={SystemTint.badgeBg}
-              stroke={{ shapeStyle: isRunning ? SystemTint.accent : SystemTint.hairline, strokeStyle: { lineWidth: isRunning ? 1.2 : 0.6 } }}
-            />
-          }
-        >
+        {/* Origin: Agent */}
+        <VStack alignment="center" spacing={5} frame={{ width: 82 }}>
           <ProviderIcon
             id={trace.agent}
             icon={trace.agentIcon || snapshot.iconMap[trace.agent]}
             name={trace.agent}
-            size={30}
+            size={38}
           />
-          <Text font={Type.caption} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
+          <Text font={Type.caption} fontWeight="bold" foregroundStyle="label" lineLimit={1}>
             {trace.agent}
           </Text>
-          <Text
-            font={9.5}
-            foregroundStyle="secondaryLabel"
-            padding={{ horizontal: 5, vertical: 1.5 }}
-            background={<Capsule fill={SystemTint.surface} />}
-            lineLimit={1}
-          >
+          <Text font={10} foregroundStyle="secondaryLabel" lineLimit={1}>
             {shortModelName(trace.requestedModel)}
           </Text>
         </VStack>
 
-        {/* Animated Beam 1 */}
-        <LiveFlowBeam
+        {/* Sweeping Conduit 1 */}
+        <LiveSweepConduit
           color={SystemTint.accent}
           active={isRunning}
           reduceMotion={reduceMotion}
-          phaseOffset={0}
         />
 
-        {/* Center Hub: Magpie */}
+        {/* Center: Magpie Router Hub */}
         <VStack alignment="center" spacing={3} frame={{ width: 64 }}>
-          <LiveHubBadge
+          <LiveMagpieHub
             color={accentColor}
             active={isRunning}
-            rerouted={trace.rerouted}
             reduceMotion={reduceMotion}
           />
-          <Text font={11} fontWeight="bold" foregroundStyle="label" lineLimit={1}>
+          <Text font={10.5} fontWeight="bold" foregroundStyle="label" lineLimit={1}>
             {trace.groupName || "Magpie"}
           </Text>
           <Text font={9.5} fontWeight="medium" foregroundStyle={accentColor} lineLimit={1}>
-            {trace.groupRouting ? friendlyRoutingMode(trace.groupRouting) : trace.rerouted ? "自动改路" : "智能网关"}
+            {trace.groupRouting ? friendlyRoutingMode(trace.groupRouting) : trace.rerouted ? "自动改路" : "智能路由"}
           </Text>
         </VStack>
 
-        {/* Animated Beam 2 */}
-        <LiveFlowBeam
+        {/* Sweeping Conduit 2 */}
+        <LiveSweepConduit
           color={accentColor}
           active={isRunning}
           reduceMotion={reduceMotion}
-          phaseOffset={2}
+          reverseDelay={true}
         />
 
-        {/* Right Node: Winning Upstream */}
-        <VStack
-          alignment="center"
-          spacing={5}
-          padding={{ horizontal: 6, vertical: 9 }}
-          frame={{ width: 102 }}
-          background={
-            <RoundedRectangle
-              cornerRadius={Radius.inner}
-              style="continuous"
-              fill={SystemTint.badgeBg}
-              stroke={{ shapeStyle: accentColor, strokeStyle: { lineWidth: isRunning || trace.rerouted ? 1.3 : 0.8 } }}
-            />
-          }
-        >
+        {/* Destination: Winning Upstream */}
+        <VStack alignment="center" spacing={5} frame={{ width: 92 }}>
           <ProviderIcon
             id={resolvedUpstreamProviderId}
             icon={resolvedUpstreamIcon}
             name={winnerCandidate?.displayName || trace.provider || trace.servedModel}
-            size={30}
+            size={38}
           />
-          <Text font={Type.caption} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
+          <Text font={Type.caption} fontWeight="bold" foregroundStyle="label" lineLimit={1}>
             {shortModelName(trace.servedModel)}
           </Text>
-          <Text
-            font={9.5}
-            fontWeight="semibold"
-            monospacedDigit={true}
-            foregroundStyle={accentColor}
-            padding={{ horizontal: 6, vertical: 1.5 }}
-            background={<Capsule fill={accentColor} opacity={0.14} />}
-            lineLimit={1}
-          >
-            {isRunning ? "流式输出…" : formatLatency(trace.ms)}
+          <Text font={10} fontWeight="medium" foregroundStyle={accentColor} lineLimit={1}>
+            {winnerCandidate?.displayName || trace.provider || "上游"}
           </Text>
         </VStack>
       </HStack>
 
-      {/* Telemetry Pill Strip */}
-      <HStack spacing={6} alignment="center" frame={{ maxWidth: "infinity" }}>
-        {trace.tokens > 0 ? (
+      {/* Integrated 3-Column Hairline Telemetry Dock */}
+      <HStack
+        alignment="center"
+        spacing={0}
+        padding={{ horizontal: 8, vertical: 10 }}
+        frame={{ maxWidth: "infinity" }}
+        background={<RoundedRectangle cornerRadius={Radius.inner} style="continuous" fill={SystemTint.badgeBg} />}
+      >
+        <VStack alignment="center" spacing={2} frame={{ maxWidth: "infinity" }}>
+          <Text font={10} foregroundStyle="secondaryLabel">
+            耗时
+          </Text>
           <Text
-            font={Type.micro}
-            fontWeight="medium"
+            font={Type.subhead}
+            fontWeight="bold"
+            fontDesign="rounded"
             monospacedDigit={true}
-            foregroundStyle="secondaryLabel"
-            padding={{ horizontal: 7, vertical: 3 }}
-            background={<Capsule fill={SystemTint.badgeBg} />}
+            foregroundStyle={isRunning ? accentColor : "label"}
             lineLimit={1}
+            contentTransition={roll ? "numericText" : undefined}
           >
-            {`${formatTokensCompact(trace.tokens)} tok`}
+            {isRunning ? "流式中…" : formatLatency(trace.ms)}
           </Text>
-        ) : null}
-        {trace.costUsd > 0 ? (
+        </VStack>
+
+        <Hairline vertical={true} height={26} />
+
+        <VStack alignment="center" spacing={2} frame={{ maxWidth: "infinity" }}>
+          <Text font={10} foregroundStyle="secondaryLabel">
+            {trace.tokens > 0 ? "吞吐" : "推理强度"}
+          </Text>
           <Text
-            font={Type.micro}
-            fontWeight="medium"
+            font={Type.subhead}
+            fontWeight="bold"
+            fontDesign="rounded"
             monospacedDigit={true}
-            foregroundStyle="secondaryLabel"
-            padding={{ horizontal: 7, vertical: 3 }}
-            background={<Capsule fill={SystemTint.badgeBg} />}
+            foregroundStyle="label"
             lineLimit={1}
           >
-            {formatMoney(trace.costUsd, settings.currency, snapshot.fxRate)}
+            {trace.tokens > 0 ? formatTokensCompact(trace.tokens) : trace.effort || "标准"}
           </Text>
-        ) : null}
-        {trace.effort ? (
+        </VStack>
+
+        <Hairline vertical={true} height={26} />
+
+        <VStack alignment="center" spacing={2} frame={{ maxWidth: "infinity" }}>
+          <Text font={10} foregroundStyle="secondaryLabel">
+            {trace.costUsd > 0 ? "费用" : "候选跳数"}
+          </Text>
           <Text
-            font={Type.micro}
-            fontWeight="medium"
-            foregroundStyle={SystemTint.accent}
-            padding={{ horizontal: 7, vertical: 3 }}
-            background={<Capsule fill={SystemTint.accent} opacity={0.12} />}
+            font={Type.subhead}
+            fontWeight="bold"
+            fontDesign="rounded"
+            monospacedDigit={true}
+            foregroundStyle="label"
             lineLimit={1}
           >
-            {`推理 ${trace.effort}`}
+            {trace.costUsd > 0
+              ? formatMoney(trace.costUsd, settings.currency, snapshot.fxRate)
+              : `${Math.max(1, trace.tries.length)} / ${Math.max(trace.orderCount, 1)}`}
           </Text>
-        ) : null}
-        <Spacer />
+        </VStack>
+      </HStack>
+
+      {/* Decision Narrative + Level-2 Drilldown */}
+      <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
+        <Text font={Type.caption} foregroundStyle="secondaryLabel" lineSpacing={2} lineLimit={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+          {narrative}
+        </Text>
         <Button
           buttonStyle="plain"
           matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: detailSource } : undefined}
@@ -713,26 +674,26 @@ export function LiveRouteStage(props: {
             props.onOpenTraceDetail(trace, detailSource)
           }}
         >
-          <HStack spacing={3} alignment="center">
+          <HStack
+            spacing={3}
+            alignment="center"
+            padding={{ horizontal: 9, vertical: 5 }}
+            background={<Capsule fill={SystemTint.accent} opacity={0.14} />}
+          >
             <Text font={Type.micro} fontWeight="semibold" foregroundStyle={SystemTint.accent}>
-              完整链路
+              诊断
             </Text>
-            <Image systemName="chevron.right" font={9.5} foregroundStyle={SystemTint.accent} />
+            <Image systemName="chevron.right" font={9} foregroundStyle={SystemTint.accent} />
           </HStack>
         </Button>
       </HStack>
-
-      {/* Decision Narrative */}
-      <Text font={Type.caption} foregroundStyle="secondaryLabel" lineSpacing={2.5} lineLimit={3}>
-        {narrative}
-      </Text>
     </HeroGlassCard>
   )
 }
 
 /**
- * Native virtualized List Section rendering the Candidate Pool merged by Provider + Model.
- * Keeps scrolling locked at 120Hz and expands individual accounts with smooth spring disclosure.
+ * Native virtualized List Section merging all candidates strictly by Provider.
+ * E.g. ChatGPT (gpt-6.2-astra + gpt-6.2-sol) becomes ONE crisp group with expandable sub-rows.
  */
 export function CandidateProviderPoolSection(props: {
   snapshot: DashboardSnapshot
@@ -752,10 +713,10 @@ export function CandidateProviderPoolSection(props: {
     <Section
       header={
         <HStack>
-          <Text>{`候选供应商池 (${groups.length} 组 · ${candidates.length} 路)`}</Text>
+          <Text>{`供应商候选池 (${groups.length} 家 · ${candidates.length} 路)`}</Text>
           <Spacer />
           <Text font={Type.micro} foregroundStyle="secondaryLabel">
-            轻点展开同商账号
+            已按提供商合并
           </Text>
         </HStack>
       }
@@ -777,7 +738,7 @@ export function CandidateProviderPoolSection(props: {
 
         const rightPill =
           grp.status === "running"
-            ? "生成中…"
+            ? "流式中"
             : grp.status === "success" && grp.bestTry
               ? `${grp.bestTry.httpStatus || 200} · ${formatLatency(grp.bestTry.ms ?? 0)}`
               : grp.status === "failed" && grp.bestTry
@@ -785,6 +746,8 @@ export function CandidateProviderPoolSection(props: {
                 : grp.avgUsedPercent !== undefined
                   ? `${grp.items.length > 1 ? "均用" : "已用"} ${grp.avgUsedPercent}%`
                   : "候补"
+
+        const remainPct = grp.avgUsedPercent !== undefined ? Math.max(0, 100 - grp.avgUsedPercent) : null
 
         return (
           <VStack
@@ -805,83 +768,88 @@ export function CandidateProviderPoolSection(props: {
                 )
               }}
             >
-              <HStack alignment="center" spacing={9} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity" }}>
-                <Circle
-                  fill={isHighlighted ? tone : SystemTint.track}
-                  frame={{ width: isHighlighted ? 8 : 6, height: isHighlighted ? 8 : 6 }}
-                />
-                <ProviderIcon
-                  id={grp.providerId}
-                  icon={snapshot.iconMap[grp.providerId]}
-                  name={grp.displayName}
-                  size={26}
-                />
-                <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                  <HStack spacing={5} alignment="center">
-                    <Text
-                      font={Type.subhead}
-                      fontWeight={isHighlighted ? "bold" : "semibold"}
-                      foregroundStyle={isHighlighted ? "label" : "secondaryLabel"}
-                      lineLimit={1}
-                    >
-                      {grp.modelLabel}
-                    </Text>
-                    {grp.items.length > 1 ? (
+              <VStack alignment="leading" spacing={6} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity" }}>
+                <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
+                  <ProviderIcon
+                    id={grp.providerId}
+                    icon={snapshot.iconMap[grp.providerId]}
+                    name={grp.displayName}
+                    size={30}
+                  />
+                  <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                    <HStack spacing={6} alignment="center">
+                      <Text
+                        font={Type.subhead}
+                        fontWeight="bold"
+                        foregroundStyle={isHighlighted ? "label" : "label"}
+                        lineLimit={1}
+                      >
+                        {grp.displayName}
+                      </Text>
                       <Text
                         font={9.5}
                         fontWeight="semibold"
+                        monospacedDigit={true}
                         foregroundStyle={isHighlighted ? tone : "secondaryLabel"}
-                        padding={{ horizontal: 5, vertical: 1.5 }}
+                        padding={{ horizontal: 5.5, vertical: 1.5 }}
                         background={
                           <Capsule
                             fill={isHighlighted ? tone : SystemTint.badgeBg}
-                            opacity={isHighlighted ? 0.14 : 1}
+                            opacity={isHighlighted ? 0.16 : 1}
                           />
                         }
                         lineLimit={1}
                       >
-                        {`${grp.items.length} 路`}
+                        {grp.items.length > 1 ? `${rankLabel} · ${grp.items.length} 路` : rankLabel}
                       </Text>
-                    ) : null}
-                  </HStack>
-                  <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
-                    {`${rankLabel} · ${grp.displayName}`}
+                    </HStack>
+                    <Text font={Type.micro} foregroundStyle="secondaryLabel" lineLimit={1}>
+                      {grp.modelSummary}
+                    </Text>
+                  </VStack>
+
+                  <Text
+                    font={Type.micro}
+                    fontWeight={isHighlighted ? "semibold" : "medium"}
+                    monospacedDigit={true}
+                    foregroundStyle={isHighlighted ? tone : "secondaryLabel"}
+                    padding={{ horizontal: 7, vertical: 3 }}
+                    background={
+                      <Capsule
+                        fill={isHighlighted ? tone : SystemTint.badgeBg}
+                        opacity={isHighlighted ? 0.16 : 1}
+                      />
+                    }
+                    lineLimit={1}
+                  >
+                    {rightPill}
                   </Text>
-                </VStack>
 
-                <Text
-                  font={Type.micro}
-                  fontWeight={isHighlighted ? "semibold" : "regular"}
-                  monospacedDigit={true}
-                  foregroundStyle={isHighlighted ? tone : "secondaryLabel"}
-                  padding={{ horizontal: 7, vertical: 3 }}
-                  background={
-                    <Capsule
-                      fill={isHighlighted ? tone : SystemTint.badgeBg}
-                      opacity={isHighlighted ? 0.14 : 1}
+                  {canExpand ? (
+                    <Image
+                      systemName="chevron.down"
+                      font={10}
+                      foregroundStyle="tertiaryLabel"
+                      rotationEffect={open ? -180 : 0}
                     />
-                  }
-                  lineLimit={1}
-                >
-                  {rightPill}
-                </Text>
+                  ) : null}
+                </HStack>
 
-                {canExpand ? (
-                  <Image
-                    systemName="chevron.down"
-                    font={10}
-                    foregroundStyle="tertiaryLabel"
-                    rotationEffect={open ? -180 : 0}
+                {remainPct !== null ? (
+                  <QuotaProgressBar
+                    fraction={remainPct / 100}
+                    tint={isHighlighted ? tone : remainingQuotaColor(remainPct, remainPct <= 0)}
+                    animated={false}
                   />
                 ) : null}
-              </HStack>
+              </VStack>
             </Button>
 
             {open ? (
               <VStack
                 alignment="leading"
-                spacing={6}
-                padding={{ top: 6, bottom: 4, leading: 36, trailing: 2 }}
+                spacing={7}
+                padding={{ top: 6, bottom: 4, leading: 40, trailing: 2 }}
                 frame={{ maxWidth: "infinity", alignment: "leading" }}
                 transition={Motion.disclosureTransition()}
               >
@@ -896,7 +864,7 @@ export function CandidateProviderPoolSection(props: {
                           : "secondaryLabel"
                   const itemState =
                     item.status === "running"
-                      ? "生成中…"
+                      ? "流式中…"
                       : item.status === "success"
                         ? `${item.httpStatus || 200} · ${formatLatency(item.ms ?? 0)}`
                         : item.status === "failed"
@@ -907,12 +875,19 @@ export function CandidateProviderPoolSection(props: {
 
                   return (
                     <HStack key={item.key} alignment="center" spacing={8} frame={{ maxWidth: "infinity" }}>
-                      <Text font={Type.micro} fontWeight="semibold" foregroundStyle="secondaryLabel" monospacedDigit={true} frame={{ width: 24 }}>
+                      <Text font={Type.micro} fontWeight="bold" foregroundStyle="secondaryLabel" monospacedDigit={true} frame={{ width: 24 }}>
                         {`#${item.rank}`}
                       </Text>
-                      <Text font={Type.caption} foregroundStyle={item.status === "standby" ? "secondaryLabel" : "label"} lineLimit={1} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                        {item.error ? item.error : item.usedPercent !== undefined ? `窗口已用 ${item.usedPercent}%` : item.displayName}
-                      </Text>
+                      <VStack alignment="leading" spacing={1} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                        <Text font={Type.caption} fontWeight={item.status !== "standby" ? "semibold" : "regular"} foregroundStyle="label" lineLimit={1}>
+                          {item.modelLabel}
+                        </Text>
+                        {item.error ? (
+                          <Text font={10} foregroundStyle={SystemTint.danger} lineLimit={1}>
+                            {item.error}
+                          </Text>
+                        ) : null}
+                      </VStack>
                       <Text font={Type.micro} fontWeight={item.status !== "standby" ? "semibold" : "regular"} foregroundStyle={itemTone} monospacedDigit={true}>
                         {itemState}
                       </Text>
@@ -935,7 +910,7 @@ export function CandidateProviderPoolSection(props: {
         >
           <HStack spacing={5} alignment="center" frame={{ maxWidth: "infinity" }} padding={{ vertical: 2 }}>
             <Text font={Type.caption} fontWeight="medium" foregroundStyle={SystemTint.accent}>
-              {showAllGroups ? "收起其余供应商" : `展开全部 ${groups.length} 组供应商（共 ${candidates.length} 路）`}
+              {showAllGroups ? "收起其余供应商" : `展开全部 ${groups.length} 家供应商（共 ${candidates.length} 路）`}
             </Text>
             <Image
               systemName="chevron.down"

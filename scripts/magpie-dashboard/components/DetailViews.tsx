@@ -5,6 +5,7 @@ import {
   HStack,
   Image,
   List,
+  RoundedRectangle,
   Section,
   Spacer,
   Text,
@@ -32,10 +33,11 @@ import {
   relativeTimeText,
   shortModelName,
 } from "../utils/format"
-import { spendHeroGradient, SystemTint, Type } from "../utils/theme"
+import { heroAccentGradient, Radius, spendHeroGradient, SystemTint, Type } from "../utils/theme"
 import { QuietEmptyState, QuotaProgressBar, StatTile, StatusDot, StatusPill } from "./Primitives"
 import { ProviderIcon } from "./ProviderIcon"
-import { HeroGlassCard, insetListRowProps } from "./Surface"
+import { CandidateProviderPoolSection, mergeCandidateLadder } from "./LiveRouteStage"
+import { Hairline, HeroGlassCard, insetListRowProps } from "./Surface"
 
 /**
  * 二级页面 1：模型消费与路由省钱深度战报
@@ -343,10 +345,20 @@ export function TraceDetailView(props: {
       : trace.rerouted
         ? SystemTint.warn
         : SystemTint.good
+  const heroHex = !trace.done
+    ? "#007AFF"
+    : trace.isError
+      ? "#FF3B30"
+      : trace.rerouted
+        ? "#FF9500"
+        : "#34C759"
 
   const attempts = trace.tries ?? []
   const maxTryMs = Math.max(1, ...attempts.map((a) => a.ms ?? 0), trace.ms || 1)
-  const order = trace.order ?? []
+  const candidates = useMemo(() => mergeCandidateLadder(trace), [trace])
+  const winner = candidates.find((c) => c.status === "running") || candidates.find((c) => c.status === "success") || candidates[0]
+  const upstreamId = winner?.providerId || trace.provider
+  const upstreamIcon = snapshot.iconMap[upstreamId] || trace.providerIcon || snapshot.iconMap[trace.provider]
 
   return (
     <List
@@ -357,33 +369,72 @@ export function TraceDetailView(props: {
     >
       <Section>
         <VStack {...insetListRowProps()}>
-          <HeroGlassCard fill={spendHeroGradient(!trace.isError && !trace.rerouted, trace.isError)} spacing={10}>
+          <HeroGlassCard fill={heroAccentGradient(heroHex)} spacing={14}>
             <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
               <ProviderIcon
                 id={trace.agent}
                 icon={trace.agentIcon || snapshot.iconMap[trace.agent]}
                 name={trace.agent}
-                size={32}
+                size={36}
               />
               <Image systemName="arrow.right" font={12} foregroundStyle="secondaryLabel" />
               <ProviderIcon
-                id={trace.provider}
-                icon={trace.providerIcon || snapshot.iconMap[trace.provider]}
-                name={trace.provider || trace.servedModel}
-                size={32}
+                id={upstreamId}
+                icon={upstreamIcon}
+                name={winner?.displayName || trace.provider || trace.servedModel}
+                size={36}
               />
               <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font={Type.title} fontWeight="bold" lineLimit={1}>
                   {shortModelName(trace.servedModel)}
                 </Text>
                 <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={1}>
-                  {`${trace.agent} → ${trace.provider || "上游"}${trace.groupName ? ` · ${trace.groupName}` : ""}`}
+                  {`${trace.agent} → ${winner?.displayName || trace.provider || "上游"}${trace.groupName ? ` · ${trace.groupName}` : ""}`}
                 </Text>
               </VStack>
               <StatusPill
                 label={!trace.done ? "进行中" : trace.isError ? `HTTP ${trace.status || "ERR"}` : trace.rerouted ? "已改路" : `HTTP ${trace.status || 200}`}
                 color={accent}
               />
+            </HStack>
+
+            {/* 统一 3 列遥测底座 */}
+            <HStack
+              alignment="center"
+              spacing={0}
+              padding={{ horizontal: 8, vertical: 10 }}
+              frame={{ maxWidth: "infinity" }}
+              background={<RoundedRectangle cornerRadius={Radius.inner} style="continuous" fill={SystemTint.badgeBg} />}
+            >
+              <VStack alignment="center" spacing={2} frame={{ maxWidth: "infinity" }}>
+                <Text font={10} foregroundStyle="secondaryLabel">总耗时</Text>
+                <Text font={Type.subhead} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} foregroundStyle={!trace.done ? accent : "label"}>
+                  {trace.done ? formatLatency(trace.ms) : "流式中…"}
+                </Text>
+                <Text font={9.5} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                  {formatClockHHMMSS(trace.time)}
+                </Text>
+              </VStack>
+              <Hairline vertical={true} height={32} />
+              <VStack alignment="center" spacing={2} frame={{ maxWidth: "infinity" }}>
+                <Text font={10} foregroundStyle="secondaryLabel">吞吐 / 推理</Text>
+                <Text font={Type.subhead} fontWeight="bold" fontDesign="rounded" monospacedDigit={true}>
+                  {trace.tokens > 0 ? formatTokensCompact(trace.tokens) : trace.effort || "—"}
+                </Text>
+                <Text font={9.5} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                  {trace.outTokens > 0 ? `输出 ${formatTokensCompact(trace.outTokens)}` : trace.effort ? `推理 ${trace.effort}` : "标准"}
+                </Text>
+              </VStack>
+              <Hairline vertical={true} height={32} />
+              <VStack alignment="center" spacing={2} frame={{ maxWidth: "infinity" }}>
+                <Text font={10} foregroundStyle="secondaryLabel">跳数 / 费用</Text>
+                <Text font={Type.subhead} fontWeight="bold" fontDesign="rounded" monospacedDigit={true}>
+                  {`${Math.max(1, attempts.length)} / ${Math.max(trace.orderCount, attempts.length, 1)}`}
+                </Text>
+                <Text font={9.5} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                  {trace.costUsd > 0 ? formatMoney(trace.costUsd, settings.currency, snapshot.fxRate) : trace.groupRouting ? friendlyRoutingMode(trace.groupRouting) : "直连"}
+                </Text>
+              </VStack>
             </HStack>
 
             {trace.error ? (
@@ -395,44 +446,13 @@ export function TraceDetailView(props: {
         </VStack>
       </Section>
 
-      <Section header={<Text>请求遥测</Text>}>
-        <HStack spacing={8} {...insetListRowProps()}>
-          <StatTile
-            label="总耗时"
-            value={trace.done ? formatLatency(trace.ms) : "流式中"}
-            detail={formatClockHHMMSS(trace.time)}
-            color={accent}
-          />
-          <StatTile
-            label="Token 吞吐"
-            value={trace.tokens > 0 ? formatTokensCompact(trace.tokens) : "—"}
-            detail={trace.outTokens > 0 ? `输出 ${formatTokensCompact(trace.outTokens)}` : undefined}
-            color={SystemTint.accent}
-          />
-        </HStack>
-        <HStack spacing={8} {...insetListRowProps()} padding={{ top: 8 }}>
-          <StatTile
-            label="估算费用"
-            value={trace.costUsd > 0 ? formatMoney(trace.costUsd, settings.currency, snapshot.fxRate) : "—"}
-            detail={trace.effort ? `推理强度 ${trace.effort}` : undefined}
-            color={SystemTint.good}
-          />
-          <StatTile
-            label="尝试跳数"
-            value={`${Math.max(1, attempts.length)} / ${Math.max(trace.orderCount, attempts.length, 1)}`}
-            detail={trace.groupRouting ? friendlyRoutingMode(trace.groupRouting) : "直连"}
-            color={trace.rerouted ? SystemTint.warn : SystemTint.info}
-          />
-        </HStack>
-      </Section>
-
       <Section header={<Text>{`上游尝试瀑布流 (${attempts.length})`}</Text>}>
         {attempts.length > 0 ? (
           attempts.map((attempt, idx) => {
             const failed = Boolean(attempt.error) || (attempt.status ?? 0) >= 400
             const active = !attempt.done && !trace.done
             const tone = active ? SystemTint.info : failed ? SystemTint.danger : SystemTint.good
-            const frac = Math.min(1, Math.max(0.08, (attempt.ms ?? 0) / maxTryMs))
+            const frac = Math.min(1, Math.max(0.10, (attempt.ms ?? 0) / maxTryMs))
             return (
               <VStack key={idx} alignment="leading" spacing={6} padding={{ vertical: 3 }}>
                 <HStack alignment="center" spacing={8} frame={{ maxWidth: "infinity" }}>
@@ -441,7 +461,7 @@ export function TraceDetailView(props: {
                     {`#${idx + 1} ${shortModelName(attempt.served || attempt.model || attempt.id)}`}
                   </Text>
                   <Text font={Type.caption} fontWeight="semibold" foregroundStyle={tone} monospacedDigit={true}>
-                    {active ? "流式中" : `${attempt.status || "—"} · ${formatLatency(attempt.ms ?? 0)}`}
+                    {active ? "流式中…" : `${attempt.status || "—"} · ${formatLatency(attempt.ms ?? 0)}`}
                   </Text>
                 </HStack>
                 <QuotaProgressBar fraction={frac} tint={tone} />
@@ -458,34 +478,8 @@ export function TraceDetailView(props: {
         )}
       </Section>
 
-      {order.length > 0 ? (
-        <Section header={<Text>{`候选路由顺位池 (${order.length})`}</Text>}>
-          {order.map((cand, idx) => {
-            const prov = cand.provider || (cand.id?.includes("/") ? cand.id.split("/")[0] : "")
-            return (
-              <HStack key={`${cand.id || cand.model || idx}-${idx}`} alignment="center" spacing={10}>
-                <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel" monospacedDigit={true} frame={{ width: 22 }}>
-                  {`#${idx + 1}`}
-                </Text>
-                <ProviderIcon id={prov} icon={snapshot.iconMap[prov]} name={cand.name || prov} size={24} />
-                <VStack alignment="leading" spacing={1} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                  <Text font={Type.subhead} fontWeight="medium" lineLimit={1}>
-                    {shortModelName(cand.model || cand.id)}
-                  </Text>
-                  <Text font={Type.micro} foregroundStyle="secondaryLabel" lineLimit={1}>
-                    {cand.name || prov || "候选节点"}
-                  </Text>
-                </VStack>
-                {typeof cand.used === "number" && Number.isFinite(cand.used) ? (
-                  <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
-                    {`已用 ${Math.round(cand.used)}%`}
-                  </Text>
-                ) : null}
-              </HStack>
-            )
-          })}
-        </Section>
-      ) : null}
+      {/* 按提供商合并后的候选路由池 */}
+      <CandidateProviderPoolSection snapshot={snapshot} candidates={candidates} />
 
       <Section header={<Text>请求元信息</Text>}>
         <HStack>
