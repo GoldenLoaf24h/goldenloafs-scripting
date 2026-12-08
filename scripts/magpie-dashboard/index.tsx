@@ -1,9 +1,15 @@
-import { Navigation, Script } from "scripting"
+import { NamespaceReader, Navigation, Script } from "scripting"
 import { DashboardRootView } from "./components/DashboardRootView"
 
 async function run() {
   await Navigation.present({
-    element: <DashboardRootView />,
+    element: (
+      <NamespaceReader>
+        {(namespace) => (
+          <DashboardRootView isHomeScreen={false} zoomNamespace={namespace} />
+        )}
+      </NamespaceReader>
+    ),
     modalPresentationStyle: "overFullScreen",
   })
 }

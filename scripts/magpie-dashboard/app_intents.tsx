@@ -1,43 +1,40 @@
 import { AppIntentManager, AppIntentProtocol, Widget } from "scripting"
-import { buildWidgetPayload, fetchDashboardSnapshot } from "./services/snapshot"
+import { buildWidgetPayload, DashboardReader } from "./services/snapshot"
+import { MagpieApiError } from "./services/magpie_client"
 import { buildDemoSnapshot } from "./utils/demo"
 import {
+  clearWidgetSnapshot,
+  isCurrentWidgetSource,
   loadConnectionConfig,
   loadSettings,
-  loadWidgetSnapshot,
   saveWidgetSnapshot,
 } from "./utils/storage"
+
+let running = false
 
 export const RefreshMagpieWidgetIntent = AppIntentManager.register({
   name: "RefreshMagpieWidgetIntent",
   protocol: AppIntentProtocol.AppIntent,
   perform: async () => {
-    const existing = loadWidgetSnapshot()
-    if (existing) {
-      saveWidgetSnapshot({ ...existing, isRefreshing: true })
-      try {
-        Widget.reloadAll()
-      } catch {}
-    }
-
+    if (running) return
+    running = true
+    const settings = loadSettings()
+    const conn = loadConnectionConfig()
     try {
-      const settings = loadSettings()
-      const conn = loadConnectionConfig()
       if (settings.demoMode) {
-        const demo = buildDemoSnapshot("today")
-        saveWidgetSnapshot({ ...buildWidgetPayload(demo, settings), isRefreshing: false })
+        saveWidgetSnapshot(buildWidgetPayload(buildDemoSnapshot("today"), settings))
       } else if (conn) {
-        const snap = await fetchDashboardSnapshot(conn, { ...settings, period: "today" })
-        saveWidgetSnapshot({ ...buildWidgetPayload(snap, settings), isRefreshing: false })
-      } else if (existing) {
-        saveWidgetSnapshot({ ...existing, isRefreshing: false })
+        const snap = await new DashboardReader(conn).read("widget", settings, new AbortController().signal)
+        if (isCurrentWidgetSource(conn, false) && !snap.partialErrors.length) {
+          saveWidgetSnapshot(buildWidgetPayload(snap, settings))
+        }
       }
-    } catch {
-      const fallback = loadWidgetSnapshot()
-      if (fallback) {
-        saveWidgetSnapshot({ ...fallback, isRefreshing: false })
+    } catch (error) {
+      if (error instanceof MagpieApiError && error.isAuthError && isCurrentWidgetSource(conn, false)) {
+        clearWidgetSnapshot()
       }
     } finally {
+      running = false
       try {
         Widget.reloadAll()
       } catch {}

@@ -1,70 +1,94 @@
-import { Script, Widget } from "scripting"
+import { Image, Script, Text, VStack, Widget } from "scripting"
 import "./app_intents"
-import { buildWidgetPayload, fetchDashboardSnapshot } from "./services/snapshot"
+import { buildWidgetPayload, DashboardReader } from "./services/snapshot"
+import { MagpieApiError } from "./services/magpie_client"
 import { buildDemoSnapshot } from "./utils/demo"
 import {
+  clearWidgetSnapshot,
+  isCurrentWidgetSource,
   loadConnectionConfig,
   loadSettings,
   loadWidgetSnapshot,
   saveWidgetSnapshot,
 } from "./utils/storage"
 import { WidgetRootView } from "./widgets/WidgetViews"
+import { setIconRemoteConnection } from "./components/ProviderIcon"
+import { localDateKey } from "./utils/format"
+import { sortQuotaCards } from "./services/normalizers"
 
 async function run() {
   try {
     const settings = loadSettings()
     const conn = loadConnectionConfig()
-    let payload = loadWidgetSnapshot()
+    setIconRemoteConnection(settings.demoMode ? null : conn)
+    let payload = conn || settings.demoMode ? loadWidgetSnapshot() : null
     const intervalMinutes = Math.max(10, settings.widgetRefreshMinutes || 20)
 
+    if (payload?.isDemo !== settings.demoMode) payload = null
     if (settings.demoMode) {
       payload = buildWidgetPayload(buildDemoSnapshot("today"), settings)
-      saveWidgetSnapshot(payload)
     } else if (conn) {
       const now = Date.now()
       const fetchedAtMs = payload?.fetchedAt ? Date.parse(payload.fetchedAt) : 0
+      if (fetchedAtMs && localDateKey(new Date(fetchedAtMs)) !== localDateKey()) payload = null
       const staleThresholdMs = Math.min(4 * 60_000, intervalMinutes * 60_000)
       const isStale = !payload || !fetchedAtMs || now - fetchedAtMs >= staleThresholdMs
 
       if (isStale) {
         try {
-          const fresh = await Promise.race([
-            fetchDashboardSnapshot(conn, { ...settings, period: "today" }),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error("widget refresh timeout")), 8500)
-            ),
-          ])
-          payload = buildWidgetPayload(fresh, settings)
-          saveWidgetSnapshot(payload)
-        } catch {
-          // 网络波动或超时时平滑沿用本地缓存快照
+          const fresh = await new DashboardReader(conn).read("widget", settings, new AbortController().signal)
+          if (isCurrentWidgetSource(conn, false) && !fresh.partialErrors.length) {
+            payload = buildWidgetPayload(fresh, settings)
+            saveWidgetSnapshot(payload)
+          }
+        } catch (error) {
+          if (error instanceof MagpieApiError && error.isAuthError && isCurrentWidgetSource(conn, false)) {
+            payload = null
+            clearWidgetSnapshot()
+          }
         }
       }
     }
 
-    if (!payload) {
-      payload = buildWidgetPayload(buildDemoSnapshot("today"), settings)
-    } else {
-      // 确保始终采用用户最新的配色、币种与透明策略
+    if ((conn || settings.demoMode) && !isCurrentWidgetSource(conn, settings.demoMode)) payload = null
+    if (payload) {
+      const pins = new Set(settings.pinnedQuotaKeys)
       payload = {
         ...payload,
-        palette: settings.palette,
         currency: settings.currency,
         transparentStyle: settings.widgetTransparentStyle,
         privacyMask: settings.privacyMask,
+        quotas: sortQuotaCards(payload.quotas.map((quota) => ({ ...quota, pinned: pins.has(quota.key) }))),
       }
     }
 
-    Widget.present(<WidgetRootView payload={payload} />, {
-      reloadPolicy: {
-        policy: "after",
-        date: new Date(Date.now() + intervalMinutes * 60_000),
-      },
-    })
-  } catch (err) {
-    console.warn("[Magpie Widget] Render error:", err)
+    Widget.present(
+      payload ? (
+        <WidgetRootView payload={payload} />
+      ) : (
+        <VStack
+          spacing={6}
+          frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+          widgetBackground={settings.widgetTransparentStyle === "clear" ? undefined : "systemGroupedBackground"}
+        >
+          <Image systemName={conn ? "clock.badge.exclamationmark" : "link"} font={18} foregroundStyle="secondaryLabel" />
+          <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={2}>
+            {conn ? "暂无可用数据" : "请先连接 Magpie"}
+          </Text>
+        </VStack>
+      ),
+      {
+        reloadPolicy: {
+          policy: "after",
+          date: new Date(Date.now() + intervalMinutes * 60_000),
+        },
+      }
+    )
+  } catch {
+    Widget.present(<Text font="caption">小组件数据暂不可用</Text>)
+  } finally {
+    Script.exit()
   }
-  Script.exit()
 }
 
 void run()

@@ -1,29 +1,30 @@
 {
-  "name": "Magpie Dashboard",
-  "version": "1.0.0",
-  "entry": "index.tsx",
-  "runInApp": true,
-  "icon": "waveform.path.ecg.rectangle.fill",
-  "color": "rgba(47, 107, 138, 1)",
-  "description": "Magpie 远程监控与管控看板：实时脉搏、订阅额度、路由省钱战报、上下文健康体检与透明液态玻璃桌面小组件",
-  "localizedNames": {
-    "zh": "Magpie 看板",
-    "zh-Hant": "Magpie 看板",
-    "en": "Magpie Dashboard"
-  },
-  "localizedDescriptions": {
-    "zh": "Magpie 远程监控与管控看板：实时脉搏、订阅额度、路由省钱战报、上下文健康体检与透明液态玻璃桌面小组件",
-    "zh-Hant": "Magpie 遠端監控與管控看板：即時脈搏、訂閱額度、路由省錢戰報、上下文健康體檢與透明液態玻璃桌面小元件",
-    "en": "Remote Magpie telemetry, quota radar, routing savings, context health, remote controls, and Liquid Glass transparent widgets"
-  },
-  "author": {
-    "name": "GoldenLoaf24h",
-    "email": null,
-    "homepage": "https://github.com/GoldenLoaf24h/goldenloafs-scripting"
-  },
-  "iconImage": null,
-  "intentInputTypes": [],
-  "permissions": null,
+  "contributors": [],
+  "icon": "chart.bar.doc.horizontal.fill",
   "remoteDefinitionId": null,
-  "contributors": []
+  "author": {
+    "homepage": "https://github.com/GoldenLoaf24h/goldenloafs-scripting",
+    "name": "GoldenLoaf24h",
+    "email": null
+  },
+  "permissions": null,
+  "color": "rgba(88, 86, 214, 1)",
+  "name": "Magpie Dashboard",
+  "version": "3.0.0",
+  "description": "Magpie 远程监控与管控看板：原生多标签架构、液态玻璃总览、全窗口配额雷达、路由轨迹与上下文健康体检",
+  "runInApp": true,
+  "localizedNames": {
+    "en": "Magpie Dashboard",
+    "zh": "Magpie 看板",
+    "zh-Hant": "Magpie 看板"
+  },
+  "intentInputTypes": [],
+  "iconImage": null,
+  "remoteResource": null,
+  "entry": "index.tsx",
+  "localizedDescriptions": {
+    "zh": "Magpie 远程监控与管控看板：原生多标签架构、液态玻璃总览、全窗口配额雷达、路由轨迹与上下文健康体检",
+    "zh-Hant": "Magpie 遠端監控與管控看板：原生多標籤架構、液態玻璃總覽、全視窗配額雷達、路由軌跡與上下文健康體檢",
+    "en": "Native iOS Magpie telemetry, multi-window quota radar, live routing trace, remote gateway control, context health, and Liquid Glass widgets"
+  }
 }
