@@ -37,6 +37,7 @@ export function HealthTab(props: {
 
   return (
     <>
+      {/* 上下文轻盈度体检 */}
       <Section header={<Text>上下文轻盈度体检</Text>}>
         {snapshot.contextAgents.length === 0 ? (
           <QuietEmptyState
@@ -108,6 +109,7 @@ export function HealthTab(props: {
         )}
       </Section>
 
+      {/* MCP 工具调用健康（点击服务缩放进入二级工具明细页） */}
       <Section
         header={
           <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
@@ -179,6 +181,7 @@ export function HealthTab(props: {
         )}
       </Section>
 
+      {/* MCP 最近报错 */}
       {snapshot.mcp?.failures && snapshot.mcp.failures.length > 0 ? (
         <Section header={<Text>最近工具异常</Text>}>
           {snapshot.mcp.failures.slice(0, 6).map((fail, idx) => (

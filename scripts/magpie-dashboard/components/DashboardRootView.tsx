@@ -27,6 +27,7 @@ import type {
   MagpieMcpServer,
   MagpieSettings,
   NormalizedQuotaCard,
+  NormalizedTraceItem,
   RootTabIndex,
   RoutingSegmentId,
 } from "../models/types"
@@ -45,7 +46,7 @@ import {
   saveSettings,
 } from "../utils/storage"
 import { adaptiveProminentButtonStyle, spendHeroGradient, supportsZoomTransition, SystemTint, Type } from "../utils/theme"
-import { AnalyticsDetailView, McpServerDetailView, RoutingGroupDetailView } from "./DetailViews"
+import { AnalyticsDetailView, McpServerDetailView, RoutingGroupDetailView, TraceDetailView } from "./DetailViews"
 import { HealthTab } from "./HealthTab"
 import { OverviewTab } from "./OverviewTab"
 import { InlineBanner } from "./Primitives"
@@ -65,6 +66,7 @@ type DetailRoute =
   | { kind: "analytics"; source: string }
   | { kind: "group"; group: MagpieGroupEntry; source: string }
   | { kind: "mcp"; server: MagpieMcpServer; source: string }
+  | { kind: "trace"; trace: NormalizedTraceItem; source: string }
   | null
 
 const TAB_META = [
@@ -194,8 +196,9 @@ export function DashboardRootView({
         .finally(() => {
           if (flight?.controller !== controller) return
           flight = undefined
-          if (canRead() && settings.autoPollSeconds > 0) {
-            timer = setTimeout(() => void run(), settings.autoPollSeconds * 1000)
+          if (canRead() && (scope === "trace" || settings.autoPollSeconds > 0)) {
+            const delayMs = scope === "trace" ? 2000 : settings.autoPollSeconds * 1000
+            timer = setTimeout(() => void run(), delayMs)
           }
         })
       flight = { controller, promise, force }
@@ -382,6 +385,13 @@ export function DashboardRootView({
           server={detail.server}
           navigationTransition={zoomTransition(detail.source)}
         />
+      ) : detail?.kind === "trace" && snapshot ? (
+        <TraceDetailView
+          trace={snapshot.traces.find((t) => t.id === detail.trace.id) ?? detail.trace}
+          snapshot={snapshot}
+          settings={settings}
+          navigationTransition={zoomTransition(detail.source)}
+        />
       ) : (
         <Text padding={20}>暂无详情数据</Text>
       ),
@@ -510,6 +520,7 @@ export function DashboardRootView({
           providerTestStatus={testResults}
           onChangeSegment={setRoutingSegment}
           onOpenGroupDetail={(group, source) => setDetail({ kind: "group", group, source })}
+          onOpenTraceDetail={(trace, source) => setDetail({ kind: "trace", trace, source })}
           onToggleGatewayPause={toggleGateway}
           onLiftCooldown={(item) =>
             void request(`unrest:${item.key}`, async (client) => {

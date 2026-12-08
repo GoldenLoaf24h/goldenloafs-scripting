@@ -1,7 +1,9 @@
 import {
   BarChart,
+  Capsule,
   Chart,
   HStack,
+  Image,
   List,
   Section,
   Spacer,
@@ -15,9 +17,11 @@ import type {
   MagpieGroupEntry,
   MagpieMcpServer,
   MagpieSettings,
+  NormalizedTraceItem,
 } from "../models/types"
 import {
   formatBytes,
+  formatClockHHMMSS,
   formatCount,
   formatDecodeSpeed,
   formatLatency,
@@ -33,6 +37,9 @@ import { QuietEmptyState, QuotaProgressBar, StatTile, StatusDot, StatusPill } fr
 import { ProviderIcon } from "./ProviderIcon"
 import { HeroGlassCard, insetListRowProps } from "./Surface"
 
+/**
+ * 二级页面 1：模型消费与路由省钱深度战报
+ */
 export function AnalyticsDetailView(props: {
   snapshot: DashboardSnapshot
   settings: MagpieSettings
@@ -158,6 +165,9 @@ export function AnalyticsDetailView(props: {
   )
 }
 
+/**
+ * 二级页面 2：智能路由组成员与顺位详情
+ */
 export function RoutingGroupDetailView(props: {
   group: MagpieGroupEntry
   iconMap: Record<string, string>
@@ -236,6 +246,9 @@ export function RoutingGroupDetailView(props: {
   )
 }
 
+/**
+ * 二级页面 3：MCP 服务工具级调用与延迟详情
+ */
 export function McpServerDetailView(props: {
   server: MagpieMcpServer
   navigationTransition?: CommonViewProps["navigationTransition"]
@@ -308,6 +321,197 @@ export function McpServerDetailView(props: {
         ) : (
           <QuietEmptyState systemImage="wrench" title="暂无工具明细" message="该 MCP 服务尚未记录具体工具调用。" />
         )}
+      </Section>
+    </List>
+  )
+}
+
+/**
+ * 二级页面 4：单条路由轨迹完整链路诊断
+ */
+export function TraceDetailView(props: {
+  trace: NormalizedTraceItem
+  snapshot: DashboardSnapshot
+  settings: MagpieSettings
+  navigationTransition?: CommonViewProps["navigationTransition"]
+}) {
+  const { trace, snapshot, settings } = props
+  const accent = !trace.done
+    ? SystemTint.info
+    : trace.isError
+      ? SystemTint.danger
+      : trace.rerouted
+        ? SystemTint.warn
+        : SystemTint.good
+
+  const attempts = trace.tries ?? []
+  const maxTryMs = Math.max(1, ...attempts.map((a) => a.ms ?? 0), trace.ms || 1)
+  const order = trace.order ?? []
+
+  return (
+    <List
+      listStyle="insetGroup"
+      navigationTitle="路由链路诊断"
+      navigationBarTitleDisplayMode="inline"
+      navigationTransition={props.navigationTransition}
+    >
+      <Section>
+        <VStack {...insetListRowProps()}>
+          <HeroGlassCard fill={spendHeroGradient(!trace.isError && !trace.rerouted, trace.isError)} spacing={10}>
+            <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
+              <ProviderIcon
+                id={trace.agent}
+                icon={trace.agentIcon || snapshot.iconMap[trace.agent]}
+                name={trace.agent}
+                size={32}
+              />
+              <Image systemName="arrow.right" font={12} foregroundStyle="secondaryLabel" />
+              <ProviderIcon
+                id={trace.provider}
+                icon={trace.providerIcon || snapshot.iconMap[trace.provider]}
+                name={trace.provider || trace.servedModel}
+                size={32}
+              />
+              <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                <Text font={Type.title} fontWeight="bold" lineLimit={1}>
+                  {shortModelName(trace.servedModel)}
+                </Text>
+                <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={1}>
+                  {`${trace.agent} → ${trace.provider || "上游"}${trace.groupName ? ` · ${trace.groupName}` : ""}`}
+                </Text>
+              </VStack>
+              <StatusPill
+                label={!trace.done ? "进行中" : trace.isError ? `HTTP ${trace.status || "ERR"}` : trace.rerouted ? "已改路" : `HTTP ${trace.status || 200}`}
+                color={accent}
+              />
+            </HStack>
+
+            {trace.error ? (
+              <Text font={Type.caption} foregroundStyle={SystemTint.danger} lineLimit={3}>
+                {`错误详情：${trace.error}`}
+              </Text>
+            ) : null}
+          </HeroGlassCard>
+        </VStack>
+      </Section>
+
+      <Section header={<Text>请求遥测</Text>}>
+        <HStack spacing={8} {...insetListRowProps()}>
+          <StatTile
+            label="总耗时"
+            value={trace.done ? formatLatency(trace.ms) : "流式中"}
+            detail={formatClockHHMMSS(trace.time)}
+            color={accent}
+          />
+          <StatTile
+            label="Token 吞吐"
+            value={trace.tokens > 0 ? formatTokensCompact(trace.tokens) : "—"}
+            detail={trace.outTokens > 0 ? `输出 ${formatTokensCompact(trace.outTokens)}` : undefined}
+            color={SystemTint.accent}
+          />
+        </HStack>
+        <HStack spacing={8} {...insetListRowProps()} padding={{ top: 8 }}>
+          <StatTile
+            label="估算费用"
+            value={trace.costUsd > 0 ? formatMoney(trace.costUsd, settings.currency, snapshot.fxRate) : "—"}
+            detail={trace.effort ? `推理强度 ${trace.effort}` : undefined}
+            color={SystemTint.good}
+          />
+          <StatTile
+            label="尝试跳数"
+            value={`${Math.max(1, attempts.length)} / ${Math.max(trace.orderCount, attempts.length, 1)}`}
+            detail={trace.groupRouting ? friendlyRoutingMode(trace.groupRouting) : "直连"}
+            color={trace.rerouted ? SystemTint.warn : SystemTint.info}
+          />
+        </HStack>
+      </Section>
+
+      <Section header={<Text>{`上游尝试瀑布流 (${attempts.length})`}</Text>}>
+        {attempts.length > 0 ? (
+          attempts.map((attempt, idx) => {
+            const failed = Boolean(attempt.error) || (attempt.status ?? 0) >= 400
+            const active = !attempt.done && !trace.done
+            const tone = active ? SystemTint.info : failed ? SystemTint.danger : SystemTint.good
+            const frac = Math.min(1, Math.max(0.08, (attempt.ms ?? 0) / maxTryMs))
+            return (
+              <VStack key={idx} alignment="leading" spacing={6} padding={{ vertical: 3 }}>
+                <HStack alignment="center" spacing={8} frame={{ maxWidth: "infinity" }}>
+                  <StatusDot color={tone} size={7} />
+                  <Text font={Type.subhead} fontWeight="semibold" lineLimit={1} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                    {`#${idx + 1} ${shortModelName(attempt.served || attempt.model || attempt.id)}`}
+                  </Text>
+                  <Text font={Type.caption} fontWeight="semibold" foregroundStyle={tone} monospacedDigit={true}>
+                    {active ? "流式中" : `${attempt.status || "—"} · ${formatLatency(attempt.ms ?? 0)}`}
+                  </Text>
+                </HStack>
+                <QuotaProgressBar fraction={frac} tint={tone} />
+                {attempt.error ? (
+                  <Text font={Type.micro} foregroundStyle={SystemTint.danger} lineLimit={2}>
+                    {attempt.error}
+                  </Text>
+                ) : null}
+              </VStack>
+            )
+          })
+        ) : (
+          <QuietEmptyState systemImage="point.3.connected.trianglepath.dotted" title="暂无尝试明细" message="当前请求尚未记录上游分段尝试数据。" />
+        )}
+      </Section>
+
+      {order.length > 0 ? (
+        <Section header={<Text>{`候选路由顺位池 (${order.length})`}</Text>}>
+          {order.map((cand, idx) => {
+            const prov = cand.provider || (cand.id?.includes("/") ? cand.id.split("/")[0] : "")
+            return (
+              <HStack key={`${cand.id || cand.model || idx}-${idx}`} alignment="center" spacing={10}>
+                <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel" monospacedDigit={true} frame={{ width: 22 }}>
+                  {`#${idx + 1}`}
+                </Text>
+                <ProviderIcon id={prov} icon={snapshot.iconMap[prov]} name={cand.name || prov} size={24} />
+                <VStack alignment="leading" spacing={1} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                  <Text font={Type.subhead} fontWeight="medium" lineLimit={1}>
+                    {shortModelName(cand.model || cand.id)}
+                  </Text>
+                  <Text font={Type.micro} foregroundStyle="secondaryLabel" lineLimit={1}>
+                    {cand.name || prov || "候选节点"}
+                  </Text>
+                </VStack>
+                {typeof cand.used === "number" && Number.isFinite(cand.used) ? (
+                  <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                    {`已用 ${Math.round(cand.used)}%`}
+                  </Text>
+                ) : null}
+              </HStack>
+            )
+          })}
+        </Section>
+      ) : null}
+
+      <Section header={<Text>请求元信息</Text>}>
+        <HStack>
+          <Text font={Type.caption} foregroundStyle="secondaryLabel">请求目标</Text>
+          <Spacer />
+          <Text font={Type.caption} fontWeight="medium">{trace.requestedModel}</Text>
+        </HStack>
+        <HStack>
+          <Text font={Type.caption} foregroundStyle="secondaryLabel">实际命中</Text>
+          <Spacer />
+          <Text font={Type.caption} fontWeight="medium">{trace.servedModel}</Text>
+        </HStack>
+        {trace.groupName ? (
+          <HStack>
+            <Text font={Type.caption} foregroundStyle="secondaryLabel">路由组</Text>
+            <Spacer />
+            <Text font={Type.caption} fontWeight="medium">{`${trace.groupName}${trace.groupRouting ? ` · ${friendlyRoutingMode(trace.groupRouting)}` : ""}`}</Text>
+          </HStack>
+        ) : null}
+        {trace.session ? (
+          <HStack>
+            <Text font={Type.caption} foregroundStyle="secondaryLabel">会话 ID</Text>
+            <Spacer />
+            <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={1}>{trace.session}</Text>
+          </HStack>
+        ) : null}
       </Section>
     </List>
   )
