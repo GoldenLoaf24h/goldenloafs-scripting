@@ -27,6 +27,8 @@ export interface MagpieConnectionConfig {
   cookieName: string
 }
 
+// ---------- Raw Magpie API Shapes ----------
+
 export interface MagpieTrafficResponse {
   up: number
   down: number
@@ -446,6 +448,8 @@ export interface MagpieProvidersResponse {
   gateway?: MagpieGatewayRuntime
 }
 
+// ---------- Normalized UI Models ----------
+
 export interface NormalizedQuotaWindow {
   name: string
   displayName: string
@@ -518,19 +522,33 @@ export interface NormalizedAgentControl {
   }>
 }
 
+export interface MagpieTraceOrderItem {
+  id?: string
+  provider?: string
+  name?: string
+  model?: string
+  used?: number
+}
+
 export interface NormalizedTraceItem {
   id: number
   seq: number
   time: string
   agent: string
   agentIcon?: string
+  session?: string
+  kind?: string
   requestedModel: string
   servedModel: string
   provider: string
   providerIcon?: string
+  effort?: string
+  groupId?: string
   groupName?: string
+  groupRouting?: string
   done: boolean
   status: number
+  error?: string
   rerouted: boolean
   isError: boolean
   ms: number
@@ -538,6 +556,7 @@ export interface NormalizedTraceItem {
   outTokens: number
   costUsd: number
   tries: MagpieTraceTry[]
+  order: MagpieTraceOrderItem[]
   orderCount: number
 }
 

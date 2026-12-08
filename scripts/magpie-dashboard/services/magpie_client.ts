@@ -1,4 +1,5 @@
 import { fetch } from "scripting"
+import { isLocalHost, parseMagpieConnectionInput } from "../utils/format"
 import type {
   MagpieConnectionConfig,
   MagpieContextResponse,
@@ -39,23 +40,17 @@ export class MagpieApiError extends Error {
   }
 }
 
-async function safeReadText(res: Response): Promise<string> {
-  try {
-    return await res.text()
-  } catch {
-    return ""
-  }
-}
-
 export class MagpieRemoteClient {
   private readonly baseUrl: string
   private readonly cookieName: string
   private readonly webKey: string
 
-  constructor(config: MagpieConnectionConfig) {
-    this.baseUrl = config.baseUrl.trim().replace(/\/+$/, "")
-    this.cookieName = config.cookieName || "magpie_web_3430"
-    this.webKey = config.webKey.trim()
+  constructor(config: MagpieConnectionConfig, private readonly signal?: AbortSignal, private readonly readTimeout = 12_000) {
+    const parsed = parseMagpieConnectionInput(config.baseUrl, config.webKey)
+    if (!parsed.baseUrl || !parsed.webKey) throw new MagpieApiError("无效的 Magpie 控制台地址或密钥。")
+    this.baseUrl = parsed.baseUrl
+    this.cookieName = parsed.cookieName
+    this.webKey = parsed.webKey
   }
 
   private headers(json: boolean): Record<string, string> {
@@ -69,7 +64,7 @@ export class MagpieRemoteClient {
     return h
   }
 
-  private explainFailure(status: number, bodyText: string): MagpieApiError {
+  private explainFailure(status: number): MagpieApiError {
     if (status === 401) {
       return new MagpieApiError("访问密钥已失效或尚未授权，请在设置中重新粘贴控制台链接。", {
         status,
@@ -96,9 +91,8 @@ export class MagpieRemoteClient {
         code: "server_error",
       })
     }
-    const snippet = bodyText ? bodyText.slice(0, 160).replace(/\s+/g, " ") : ""
     return new MagpieApiError(
-      snippet ? `远程 Magpie 返回错误（HTTP ${status}）：${snippet}` : `远程 Magpie 返回错误（HTTP ${status}）`,
+      `远程 Magpie 返回错误（HTTP ${status}）`,
       { status, code: "http_error" }
     )
   }
@@ -107,7 +101,7 @@ export class MagpieRemoteClient {
     method: "GET" | "POST",
     path: string,
     body?: unknown,
-    timeoutMs = 12_000
+    timeoutMs = this.readTimeout
   ): Promise<T> {
     const url = `${this.baseUrl}${path.startsWith("/") ? path : `/${path}`}`
     let res: Response
@@ -118,29 +112,35 @@ export class MagpieRemoteClient {
         body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
         timeout: Math.max(1, Math.ceil(timeoutMs / 1000)),
         allowInsecureRequest: isLikelyLocalUrl(this.baseUrl),
+        signal: this.signal,
+        handleRedirect: () => null,
       })
-    } catch (error) {
+    } catch {
       throw new MagpieApiError(
-        `无法连接远程 Magpie：${error instanceof Error ? error.message : "网络异常"}`,
+        "无法连接远程 Magpie，请检查网络和控制台地址。",
         { code: "network_error", isNetworkError: true }
       )
     }
 
-    if (!res.ok) {
-      const text = await safeReadText(res)
-      throw this.explainFailure(res.status, text)
-    }
-
-    const text = await safeReadText(res)
-    if (!text) return null as unknown as T
+    if (!res.ok) throw this.explainFailure(res.status)
+    if (res.status === 204 && method === "POST") return null as T
+    let payload: unknown
     try {
-      return JSON.parse(text) as T
+      payload = await res.json()
     } catch {
       throw new MagpieApiError("Magpie 返回了无法解析的数据，可能被代理或登录页拦截。", {
         status: res.status,
         code: "invalid_json",
       })
     }
+    if (payload == null || typeof payload !== "object") {
+      throw new MagpieApiError("Magpie 返回了空数据或不受支持的数据格式。", { status: res.status })
+    }
+    const result = payload as { error?: unknown; ok?: boolean; success?: boolean }
+    if (result.error || result.ok === false || result.success === false) {
+      throw new MagpieApiError("Magpie 拒绝了请求，请在远程控制台检查详情。", { status: res.status })
+    }
+    return payload as T
   }
 
   // ---------------- Read-only telemetry ----------------
@@ -282,7 +282,8 @@ export class MagpieRemoteClient {
   async ping(): Promise<{ ok: boolean; latencyMs: number; message?: string }> {
     const started = Date.now()
     try {
-      await this.requestJson<MagpieTrafficResponse>("GET", "/api/usage/traffic", undefined, 8_000)
+      const traffic = await this.requestJson<MagpieTrafficResponse>("GET", "/api/usage/traffic", undefined, 8_000)
+      if (!Number.isFinite(traffic.requests)) throw new MagpieApiError("返回内容不是 Magpie 控制台数据。")
       return { ok: true, latencyMs: Math.max(1, Date.now() - started) }
     } catch (err) {
       return {
@@ -292,20 +293,53 @@ export class MagpieRemoteClient {
       }
     }
   }
-}
 
-export function normalizeBaseUrl(input: string): string {
-  let raw = (input || "").trim()
-  if (!raw) return ""
-  if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`
-  return raw.split("?")[0].split("#")[0].replace(/\/+$/, "")
+  async fetchIconData(iconPath: string): Promise<Data | null> {
+    if (!/^\/(?:api\/)?icons\/[a-z0-9_.-]{1,90}$/i.test(iconPath)) return null
+    try {
+      const res = await fetch(`${this.baseUrl}${iconPath}`, {
+        method: "GET",
+        headers: {
+          Accept: "image/png,image/webp,image/jpeg,image/x-icon,*/*",
+          "User-Agent": IOS_USER_AGENT,
+          Cookie: `${this.cookieName}=${this.webKey}`,
+        },
+        timeout: 6,
+        allowInsecureRequest: isLikelyLocalUrl(this.baseUrl),
+        signal: this.signal,
+        handleRedirect: () => null,
+      })
+      if (!res.ok) return null
+      const bytes = await res.bytes()
+      if (!bytes.length || bytes.length > 512_000) return null
+      return Data.fromUint8Array(bytes)
+    } catch {
+      return null
+    }
+  }
 }
 
 export function isLikelyLocalUrl(baseUrl: string): boolean {
-  const low = (baseUrl || "").toLowerCase()
-  return low.includes("127.0.0.1") || low.includes("localhost") || low.includes("192.168.") || low.includes("10.")
+  try {
+    return isLocalHost(new URL(baseUrl).hostname)
+  } catch {
+    return false
+  }
 }
 
 export function providerFilterSuggestion(provider: MagpieProviderEntry): string {
   return provider.id || provider.name || ""
+}
+
+export function providerFirstModel(provider: MagpieProviderEntry): string | undefined {
+  const models = provider.models
+  if (!Array.isArray(models) || models.length === 0) return undefined
+  for (const m of models) {
+    if (typeof m === "string" && m.trim()) return m.trim()
+    if (m && typeof m === "object" && m.on !== false && typeof m.id === "string" && m.id.trim()) {
+      return m.id.trim()
+    }
+  }
+  const first = models[0]
+  return typeof first === "string" ? first : first?.id
 }

@@ -301,10 +301,14 @@ export class DashboardReader {
               ? [
                   state(false),
                   providers(60_000),
+                  quotas(false),
+                  read("groups", "路由组", 120_000, async () => ({
+                    groups: normalizeGroups(await client.getGroups()),
+                  })),
                   read(
                     "trace",
                     "路由轨迹",
-                    6_000,
+                    1_200,
                     async () => {
                       const after = force ? 0 : this.traceBuffer.seq
                       const raw = await client.getTrace(after)
