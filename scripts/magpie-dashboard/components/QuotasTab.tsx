@@ -3,450 +3,261 @@ import {
   Capsule,
   HStack,
   Image,
-  RoundedRectangle,
+  Picker,
+  Section,
   Spacer,
   Text,
+  VStack,
   useMemo,
   useState,
-  VStack,
-  ZStack,
+  type CommonViewProps,
 } from "scripting"
-import type {
-  DashboardSnapshot,
-  MagpieSettings,
-  NormalizedQuotaCard,
-} from "../models/types"
-import {
-  formatCountdown,
-  maskIdentity,
-} from "../utils/format"
-import { hapticLight, Motion, runWithSpring } from "../utils/motion"
-import {
-  getTheme,
-  providerSymbol,
-  quotaHealthColor,
-  Radius,
-  Space,
-  Type,
-} from "../utils/theme"
-import { QuotaHealthPill, StatusPill } from "./Badges"
-import { FluidBar } from "./FluidBar"
-import { GlassCard } from "./GlassSurface"
-import { ProgressRing } from "./ProgressRing"
-import { QuotaDetailSheet } from "./QuotaDetailSheet"
-import { SegmentedControl, SignalChip } from "./SegmentedControl"
-import { QuietEmptyState } from "./States"
+import type { DashboardSnapshot, MagpieSettings, NormalizedQuotaCard } from "../models/types"
+import { formatCountdown, maskIdentity, relativeTimeText, subscriptionStatus } from "../utils/format"
+import { hapticLight, hapticSelection } from "../utils/motion"
+import { remainingQuotaColor, SystemTint, Type } from "../utils/theme"
+import { QuietEmptyState, QuotaHealthPill, QuotaProgressBar } from "./Primitives"
+import { ProviderIcon, providerCardFill } from "./ProviderIcon"
+import { insetListRowProps, SurfaceCard } from "./Surface"
 
-type QuotaFilter = "all" | "attention" | "pinned"
+type Filter = "all" | "attention" | "pinned"
 
 export function QuotasTab(props: {
   snapshot: DashboardSnapshot
   settings: MagpieSettings
+  namespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
   busyAction: string | null
+  onOpenQuota: (quota: NormalizedQuotaCard, source: string) => void
   onTogglePin: (quotaKey: string) => void
   onRefreshSingleQuota: (quota: NormalizedQuotaCard) => void
   onRefreshAllQuotas: () => void
 }) {
-  const { snapshot, settings } = props
-  const theme = getTheme(settings.palette)
-  const [filter, setFilter] = useState<QuotaFilter>("all")
-  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const { snapshot, settings, namespace, busyAction } = props
+  const [filter, setFilter] = useState<Filter>("all")
+  const [limit, setLimit] = useState(20)
 
-  const attentionCount = useMemo(
+  const realQuotas = useMemo(() => snapshot.quotas.filter((q) => q.hasRealWindows), [snapshot.quotas])
+  const attention = useMemo(() => realQuotas.filter((q) => q.worstRemainingPercent <= 40), [realQuotas])
+  const avgPct = useMemo(
     () =>
-      snapshot.quotas.filter(
-        (q) => q.hasRealWindows && (q.isExhausted || q.worstRemainingPercent <= 38)
-      ).length,
-    [snapshot.quotas]
-  )
-  const totalResetCards = useMemo(
-    () => snapshot.quotas.reduce((acc, q) => acc + (q.resetCardsCount || 0), 0),
-    [snapshot.quotas]
+      realQuotas.length
+        ? Math.round(realQuotas.reduce((sum, q) => sum + q.worstRemainingPercent, 0) / realQuotas.length)
+        : null,
+    [realQuotas]
   )
 
-  const filtered = useMemo(() => {
-    if (filter === "attention") {
-      return snapshot.quotas.filter(
-        (q) => q.hasRealWindows && (q.isExhausted || q.worstRemainingPercent <= 38)
-      )
-    }
-    if (filter === "pinned") {
-      return snapshot.quotas.filter((q) => q.pinned)
-    }
+  const visible = useMemo(() => {
+    if (filter === "attention") return attention
+    if (filter === "pinned") return snapshot.quotas.filter((q) => q.pinned)
     return snapshot.quotas
-  }, [snapshot.quotas, filter])
-
-  const selectedQuota = useMemo(
-    () => snapshot.quotas.find((q) => q.key === selectedKey) || null,
-    [snapshot.quotas, selectedKey]
-  )
+  }, [filter, attention, snapshot.quotas])
 
   return (
-    <VStack
-      alignment="leading"
-      spacing={Space.sectionGap}
-      frame={{ maxWidth: "infinity" }}
-      sheet={{
-        isPresented: Boolean(selectedQuota),
-        onChanged: (presented: boolean) => {
-          if (!presented) setSelectedKey(null)
-        },
-        content: selectedQuota ? (
-          <QuotaDetailSheet
-            quota={selectedQuota}
-            history={snapshot.quotaHistory}
-            settings={settings}
-            refreshing={props.busyAction === `quota:${selectedQuota.key}`}
-            onRefreshSingle={props.onRefreshSingleQuota}
-            onTogglePin={props.onTogglePin}
-            onDismiss={() => setSelectedKey(null)}
-          />
-        ) : (
-          <VStack />
-        ),
-      }}
-    >
-      {/* 顶部三格安静概览 */}
-      <HStack spacing={10} frame={{ maxWidth: "infinity" }}>
-        <SignalChip
-          label="监控账号"
-          value={`${snapshot.quotas.length}`}
-          detail="已聚合订阅"
-          color={theme.accent}
-          paletteId={settings.palette}
-        />
-        <SignalChip
-          label="需关注"
-          value={`${attentionCount}`}
-          detail={attentionCount > 0 ? "余量 ≤ 38%" : "全部充裕"}
-          color={attentionCount > 0 ? theme.amber : theme.sage}
-          paletteId={settings.palette}
-        />
-        <SignalChip
-          label="重置卡"
-          value={`${totalResetCards}`}
-          detail="可用余量"
-          color={theme.iris}
-          paletteId={settings.palette}
-        />
-      </HStack>
-
-      {/* 筛选与全量拉取条 */}
-      <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
-        <SegmentedControl<QuotaFilter>
-          size="compact"
-          paletteId={settings.palette}
-          value={filter}
-          onChange={(next) => runWithSpring(() => setFilter(next), Motion.surfaceSpring())}
-          options={[
-            { value: "all", label: "全部" },
-            { value: "attention", label: attentionCount > 0 ? `紧张 (${attentionCount})` : "紧张" },
-            { value: "pinned", label: "已置顶" },
-          ]}
-        />
-        <Spacer />
-        <Button
-          buttonStyle="plain"
-          disabled={props.busyAction === "refresh-all-quotas"}
-          fixedSize={{ horizontal: true, vertical: false }}
-          action={() => {
-            hapticLight()
-            props.onRefreshAllQuotas()
-          }}
-        >
-          <HStack
-            spacing={5}
-            alignment="center"
-            padding={{ horizontal: 11, vertical: 7 }}
-            background={<Capsule fill={theme.accentSoft} />}
-          >
-            <Image systemName="arrow.clockwise" font={11} foregroundStyle={theme.accent} />
-            <Text font={Type.caption} fontWeight="semibold" foregroundStyle={theme.accent} lineLimit={1}>
-              {props.busyAction === "refresh-all-quotas" ? "刷新中" : "同步额度"}
+    <>
+      <Section
+        header={
+          <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+            <Text>
+              {`${snapshot.quotas.length} 个账号${avgPct !== null ? ` · 均余 ${avgPct}%` : ""}${attention.length ? ` · ${attention.length} 预警` : ""}`}
             </Text>
           </HStack>
-        </Button>
-      </HStack>
+        }
+      >
+        <VStack {...insetListRowProps()}>
+          <Picker
+            title="筛选账号"
+            pickerStyle="segmented"
+            value={filter}
+            onChanged={(next: string) => {
+              hapticSelection()
+              setFilter(next as Filter)
+              setLimit(20)
+            }}
+          >
+            <Text tag="all">{`全部 (${snapshot.quotas.length})`}</Text>
+            <Text tag="attention">{`需关注 (${attention.length})`}</Text>
+            <Text tag="pinned">已置顶</Text>
+          </Picker>
+        </VStack>
+      </Section>
 
-      {/* 额度卡片列表 */}
-      {filtered.length === 0 ? (
-        <GlassCard paletteId={settings.palette}>
-          <QuietEmptyState
-            systemImage={filter === "pinned" ? "pin" : "checkmark.seal"}
-            title={
-              filter === "attention"
-                ? "当前所有额度都很充裕"
-                : filter === "pinned"
-                ? "还没有置顶的账号"
-                : "暂无订阅额度记录"
-            }
-            message={
-              filter === "attention"
-                ? "没有余量低于 38% 的订阅窗口，继续保持轻松节奏。"
-                : filter === "pinned"
-                ? "轻点卡片右上角的图钉图标，即可将主力账号固定在首位及小组件优先位。"
-                : "确认 Magpie 侧已登录订阅账号后，下拉即可同步最新水位。"
-            }
-            paletteId={settings.palette}
-          />
-        </GlassCard>
-      ) : (
-        <VStack alignment="leading" spacing={12} frame={{ maxWidth: "infinity" }}>
-          {filtered.map((q) => {
-            const primary = q.primaryWindow
-            const isBalanceCard = !q.hasRealWindows && Boolean(q.balanceText)
-            const isSubscriptionOnly = !q.hasRealWindows && !q.balanceText
-            const ringColor = q.hasRealWindows
-              ? quotaHealthColor(primary.remainingPercent, q.isExhausted, theme)
-              : isBalanceCard
-              ? theme.accent
-              : theme.sage
-            const secondaryWindows = q.windows.slice(0, 2)
-
+      <Section
+        footer={
+          snapshot.quotas.length > 0 && !snapshot.isDemo ? (
+            <Button
+              title={busyAction === "refresh-all-quotas" ? "正在向供应商同步..." : `立即同步前 ${Math.min(8, snapshot.quotas.length)} 个账号`}
+              systemImage="arrow.triangle.2.circlepath"
+              disabled={Boolean(busyAction)}
+              action={props.onRefreshAllQuotas}
+            />
+          ) : undefined
+        }
+      >
+        {visible.length > 0 ? (
+          visible.slice(0, limit).map((quota) => {
+            const source = `quota-card:${quota.key}`
             return (
-              <Button
-                key={q.key}
-                buttonStyle="plain"
-                action={() => {
-                  hapticLight()
-                  setSelectedKey(q.key)
-                }}
-              >
-                <GlassCard paletteId={settings.palette} padding={Space.cardPad} spacing={12}>
-                  {/* 卡片头部 */}
-                  <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
-                    <ZStack
-                      alignment="center"
-                      frame={{ width: 34, height: 34 }}
-                      background={
-                        <RoundedRectangle
-                          cornerRadius={10}
-                          style="continuous"
-                          fill={theme.surfaceElevated}
-                        />
-                      }
-                    >
-                      <Image
-                        systemName={providerSymbol(q.provider)}
-                        font={15}
-                        foregroundStyle={ringColor}
-                      />
-                    </ZStack>
-
-                    <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                      <HStack spacing={6} alignment="center">
-                        <Text
-                          font={Type.title}
-                          fontWeight="semibold"
-                          foregroundStyle={theme.inkPrimary}
-                          lineLimit={1}
-                        >
-                          {q.name}
-                        </Text>
-                        {q.plan ? (
-                          <Text
-                            font={Type.micro}
-                            fontWeight="medium"
-                            foregroundStyle={theme.inkSecondary}
-                            padding={{ horizontal: 6, vertical: 2 }}
-                            background={
-                              <RoundedRectangle cornerRadius={5} style="continuous" fill={theme.track} />
-                            }
-                            fixedSize={{ horizontal: true, vertical: false }}
-                            lineLimit={1}
-                          >
-                            {q.plan}
-                          </Text>
-                        ) : null}
-                      </HStack>
-                      {q.user ? (
-                        <Text font={Type.caption} foregroundStyle={theme.inkMuted} lineLimit={1}>
-                          {maskIdentity(q.user, settings.privacyMask)}
-                        </Text>
-                      ) : null}
-                    </VStack>
-
-                    {q.hasRealWindows ? (
-                      <QuotaHealthPill
-                        remainingPercent={primary.remainingPercent}
-                        isExhausted={q.isExhausted}
-                        paletteId={settings.palette}
-                      />
-                    ) : isBalanceCard ? (
-                      <StatusPill
-                        label="余额制"
-                        color={theme.accent}
-                        background={theme.accentSoft}
-                      />
-                    ) : (
-                      <StatusPill
-                        label="订阅有效"
-                        color={theme.sage}
-                        background={theme.sageSoft}
-                      />
-                    )}
-
+              <VStack
+                key={quota.key}
+                {...insetListRowProps()}
+                swipeActions={{
+                  edge: "trailing",
+                  allowsFullSwipe: false,
+                  actions: [
                     <Button
-                      buttonStyle="plain"
-                      fixedSize={{ horizontal: true, vertical: false }}
+                      key="pin"
+                      title={quota.pinned ? "取消置顶" : "置顶"}
+                      systemImage={quota.pinned ? "pin.slash" : "pin"}
+                      tint={SystemTint.accent}
                       action={() => {
                         hapticLight()
-                        props.onTogglePin(q.key)
+                        props.onTogglePin(quota.key)
                       }}
-                    >
-                      <Image
-                        systemName={q.pinned ? "pin.fill" : "pin"}
-                        font={13}
-                        foregroundStyle={q.pinned ? theme.accent : theme.inkMuted}
-                        padding={4}
-                      />
-                    </Button>
-                  </HStack>
+                    />,
+                    ...(!snapshot.isDemo
+                      ? [
+                          <Button
+                            key="refresh"
+                            title="刷新"
+                            systemImage="arrow.clockwise"
+                            tint={SystemTint.info}
+                            disabled={Boolean(busyAction)}
+                            action={() => {
+                              hapticLight()
+                              props.onRefreshSingleQuota(quota)
+                            }}
+                          />,
+                        ]
+                      : []),
+                  ],
+                }}
+              >
+                <Button
+                  buttonStyle="plain"
+                  action={() => props.onOpenQuota(quota, source)}
+                  matchedTransitionSource={namespace ? { namespace, id: source } : undefined}
+                >
+                  <MultiWindowQuotaCard quota={quota} privacy={settings.privacyMask} />
+                </Button>
+              </VStack>
+            )
+          })
+        ) : (
+          <QuietEmptyState
+            title={filter === "pinned" ? "暂无置顶账号" : filter === "attention" ? "所有账号余量健康" : "暂无订阅额度"}
+            systemImage={filter === "pinned" ? "pin" : "gauge.with.dots.needle.67percent"}
+            message={
+              filter === "pinned"
+                ? "左滑账号卡片或进入详情页即可置顶常用账号。"
+                : filter === "attention"
+                  ? "剩余额度低于 40% 的账号会自动聚合在此。"
+                  : "在 Magpie 接入账号后下拉刷新即可查看。"
+            }
+          />
+        )}
 
-                  {/* 卡片主体：有真实窗显圆环+液位，余额/纯订阅显聚焦大读数 */}
-                  {q.hasRealWindows ? (
-                    <HStack alignment="center" spacing={14} frame={{ maxWidth: "infinity" }}>
-                      <ProgressRing
-                        fraction={primary.remainingPercent / 100}
-                        size={56}
-                        lineWidth={5.5}
-                        color={ringColor}
-                        trackColor={theme.track}
-                      >
-                        <Text
-                          font={13.5}
-                          fontDesign="rounded"
-                          fontWeight="bold"
-                          foregroundStyle={theme.inkPrimary}
-                          monospacedDigit={true}
-                          contentTransition="numericText"
-                        >
-                          {`${Math.round(primary.remainingPercent)}%`}
-                        </Text>
-                      </ProgressRing>
+        {visible.length > limit ? (
+          <Button title={`展开更多（剩余 ${visible.length - limit} 项）`} action={() => setLimit((c) => c + 20)} />
+        ) : null}
+      </Section>
+    </>
+  )
+}
 
-                      <VStack alignment="leading" spacing={9} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                        {secondaryWindows.map((win, wIdx) => {
-                          const wColor = quotaHealthColor(
-                            win.remainingPercent,
-                            win.remainingPercent <= 0,
-                            theme
-                          )
-                          return (
-                            <VStack key={`${win.name}-${wIdx}`} alignment="leading" spacing={4} frame={{ maxWidth: "infinity" }}>
-                              <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-                                <Text
-                                  font={Type.subhead}
-                                  fontWeight="medium"
-                                  foregroundStyle={theme.inkSecondary}
-                                  lineLimit={1}
-                                >
-                                  {win.displayName}
-                                </Text>
-                                <Spacer />
-                                <Text
-                                  font={Type.caption}
-                                  fontWeight="semibold"
-                                  foregroundStyle={theme.inkPrimary}
-                                  monospacedDigit={true}
-                                  lineLimit={1}
-                                >
-                                  {win.displayValue || `${Math.round(win.remainingPercent)}%`}
-                                </Text>
-                              </HStack>
-                              <FluidBar
-                                fraction={win.remainingPercent / 100}
-                                color={wColor}
-                                trackColor={theme.track}
-                                height={5.5}
-                              />
-                            </VStack>
-                          )
-                        })}
-                      </VStack>
-                    </HStack>
-                  ) : (
-                    <HStack
-                      alignment="center"
-                      spacing={12}
-                      padding={{ horizontal: 13, vertical: 11 }}
-                      background={
-                        <RoundedRectangle
-                          cornerRadius={Radius.inner}
-                          style="continuous"
-                          fill={theme.surfaceElevated}
-                        />
-                      }
-                      frame={{ maxWidth: "infinity" }}
-                    >
-                      <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                        <Text font={Type.caption} foregroundStyle={theme.inkMuted} lineLimit={1}>
-                          {isBalanceCard ? "估算可用余额" : "账号权益状态"}
-                        </Text>
-                        <Text
-                          font={isBalanceCard ? Type.metric : Type.stat}
-                          fontDesign="rounded"
-                          fontWeight="bold"
-                          foregroundStyle={theme.inkPrimary}
-                          monospacedDigit={true}
-                          minScaleFactor={0.82}
-                          lineLimit={1}
-                        >
-                          {isBalanceCard ? q.balanceText : q.plan ? `${q.plan} 生效中` : "订阅有效"}
-                        </Text>
-                      </VStack>
-                      {isSubscriptionOnly && q.until ? (
-                        <Text
-                          font={Type.caption}
-                          foregroundStyle={theme.inkSecondary}
-                          monospacedDigit={true}
-                          fixedSize={{ horizontal: true, vertical: false }}
-                        >
-                          {`至 ${q.until.slice(0, 10)}`}
-                        </Text>
-                      ) : null}
-                    </HStack>
-                  )}
+function MultiWindowQuotaCard({ quota, privacy }: { quota: NormalizedQuotaCard; privacy: boolean }) {
+  const primary = quota.primaryWindow
+  const displayWindows = quota.hasRealWindows ? quota.windows.slice(0, 3) : []
 
-                  {/* 底部时间与重置卡信息 */}
-                  <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-                    <HStack spacing={5} alignment="center">
-                      <Image systemName="clock" font={11} foregroundStyle={theme.inkMuted} />
-                      <Text font={Type.caption} foregroundStyle={theme.inkMuted} monospacedDigit={true} lineLimit={1}>
-                        {isBalanceCard
-                          ? "按量扣减 · 无固定重置窗"
-                          : isSubscriptionOnly && q.until
-                          ? `有效期至 ${q.until.slice(0, 10)}`
-                          : formatCountdown(primary.resetSecs, primary.resetsAt)}
-                      </Text>
-                    </HStack>
-                    <Spacer />
-                    {q.resetCardsCount > 0 ? (
-                      <Text
-                        font={Type.micro}
-                        fontWeight="semibold"
-                        foregroundStyle={theme.accent}
-                        monospacedDigit={true}
-                        padding={{ horizontal: 7, vertical: 2.5 }}
-                        background={<Capsule fill={theme.accentSoft} />}
-                      >
-                        {`重置卡 ×${q.resetCardsCount}`}
-                      </Text>
-                    ) : (
-                      <HStack spacing={3} alignment="center">
-                        <Text font={Type.caption} foregroundStyle={theme.inkMuted}>
-                          {q.hasRealWindows ? "45天曲线" : "账号详情"}
-                        </Text>
-                        <Image systemName="chevron.right" font={10} foregroundStyle={theme.inkMuted} />
-                      </HStack>
-                    )}
-                  </HStack>
-                </GlassCard>
-              </Button>
+  return (
+    <SurfaceCard fill={providerCardFill(quota.provider, quota.icon)} spacing={11} padding={14}>
+      <HStack spacing={10} alignment="center" frame={{ maxWidth: "infinity" }}>
+        <ProviderIcon id={quota.provider} icon={quota.icon} name={quota.name} size={38} />
+        <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+          <HStack spacing={6} alignment="center">
+            <Text font={Type.title} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
+              {quota.name}
+            </Text>
+            {quota.plan ? (
+              <Text
+                font={10.5}
+                fontWeight="semibold"
+                foregroundStyle="secondaryLabel"
+                padding={{ horizontal: 6, vertical: 2 }}
+                background={<Capsule fill={SystemTint.badgeBg} />}
+                lineLimit={1}
+                fixedSize={{ horizontal: true, vertical: false }}
+              >
+                {quota.plan}
+              </Text>
+            ) : null}
+          </HStack>
+          {quota.user ? (
+            <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={1}>
+              {maskIdentity(quota.user, privacy)}
+            </Text>
+          ) : null}
+        </VStack>
+        {quota.pinned ? <Image systemName="pin.fill" font={12} foregroundStyle={SystemTint.accent} /> : null}
+        {quota.hasRealWindows ? (
+          <QuotaHealthPill remainingPercent={primary.remainingPercent} isExhausted={quota.isExhausted} />
+        ) : null}
+        <Image systemName="chevron.right" font={11} foregroundStyle="secondaryLabel" />
+      </HStack>
+
+      {quota.hasRealWindows ? (
+        <VStack spacing={8} frame={{ maxWidth: "infinity" }}>
+          {displayWindows.map((win, idx) => {
+            const pct = Math.round(win.remainingPercent)
+            const color = remainingQuotaColor(pct, win.remainingPercent <= 0)
+            return (
+              <VStack key={`${win.name}-${idx}`} spacing={4} frame={{ maxWidth: "infinity" }}>
+                <HStack alignment="center" spacing={6} frame={{ maxWidth: "infinity" }}>
+                  <Text font={Type.caption} fontWeight="medium" foregroundStyle="label" lineLimit={1}>
+                    {win.displayName}
+                  </Text>
+                  <Text font={Type.micro} foregroundStyle="secondaryLabel" lineLimit={1}>
+                    {win.overLimit ? "已超限" : formatCountdown(win.resetSecs, win.resetsAt)}
+                  </Text>
+                  <Spacer />
+                  <Text font={Type.subhead} fontWeight="semibold" fontDesign="rounded" foregroundStyle={color} monospacedDigit={true} lineLimit={1}>
+                    {win.displayValue || `${pct}%`}
+                  </Text>
+                </HStack>
+                <QuotaProgressBar fraction={win.remainingPercent / 100} remainingPercent={win.remainingPercent} isExhausted={win.remainingPercent <= 0} />
+              </VStack>
             )
           })}
         </VStack>
+      ) : (
+        <HStack alignment="firstTextBaseline" spacing={8} frame={{ maxWidth: "infinity" }}>
+          <Text font={Type.metric} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} foregroundStyle="label">
+            {quota.balanceText || quota.plan || "暂无额度"}
+          </Text>
+          <Text font={Type.caption} foregroundStyle="secondaryLabel">
+            {quota.balanceText ? "可用余额 · 按量扣减" : subscriptionStatus(quota.until)}
+          </Text>
+          <Spacer />
+        </HStack>
       )}
-    </VStack>
+
+      {(quota.resetCardsCount > 0 || quota.readAt) ? (
+        <HStack spacing={8} alignment="center" frame={{ maxWidth: "infinity" }}>
+          {quota.resetCardsCount > 0 ? (
+            <HStack spacing={4} alignment="center">
+              <Image systemName="arrow.counterclockwise.circle.fill" font={11} foregroundStyle={SystemTint.accent} />
+              <Text font={Type.micro} fontWeight="medium" foregroundStyle={SystemTint.accent}>
+                {`重置卡 ×${quota.resetCardsCount}`}
+              </Text>
+            </HStack>
+          ) : null}
+          <Spacer />
+          {quota.readAt ? (
+            <Text font={Type.micro} foregroundStyle="secondaryLabel">
+              {`同步于 ${relativeTimeText(quota.readAt)}`}
+            </Text>
+          ) : null}
+        </HStack>
+      ) : null}
+    </SurfaceCard>
   )
 }

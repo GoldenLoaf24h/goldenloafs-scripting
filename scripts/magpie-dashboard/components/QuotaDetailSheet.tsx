@@ -5,388 +5,353 @@ import {
   HStack,
   Image,
   LineChart,
+  List,
   NavigationStack,
   RoundedRectangle,
   RuleLineForLabelChart,
-  ScrollView,
+  Section,
   Spacer,
   Text,
-  useMemo,
-  useState,
   VStack,
   ZStack,
+  useMemo,
+  useState,
+  type CommonViewProps,
 } from "scripting"
-import type {
-  MagpieQuotaHistoryEntry,
-  MagpieSettings,
-  NormalizedQuotaCard,
-} from "../models/types"
+import type { MagpieQuotaHistoryEntry, MagpieSettings, NormalizedQuotaCard } from "../models/types"
 import {
   formatCountdown,
+  friendlyWindowName,
   maskIdentity,
   relativeTimeText,
+  subscriptionStatus,
 } from "../utils/format"
-import { hapticLight } from "../utils/motion"
+import { hapticLight, Motion } from "../utils/motion"
 import {
   adaptiveProminentButtonStyle,
   adaptiveSecondaryButtonStyle,
-  getTheme,
-  providerSymbol,
   quotaHealthColor,
-  Space,
+  SystemTint,
   Type,
 } from "../utils/theme"
-import { QuotaHealthPill, StatusPill } from "./Badges"
-import { FluidBar } from "./FluidBar"
-import { GlassCard, Hairline } from "./GlassSurface"
-import { ProgressRing } from "./ProgressRing"
-import { QuietEmptyState } from "./States"
+import { ChartDates, ProgressRing, QuietEmptyState, QuotaHealthPill, QuotaProgressBar, StatusPill } from "./Primitives"
+import { ProviderIcon, providerCardFill } from "./ProviderIcon"
+import { HeroGlassCard, insetListRowProps, SurfaceCard } from "./Surface"
 
 export function QuotaDetailSheet(props: {
+  key?: string
   quota: NormalizedQuotaCard
   history: MagpieQuotaHistoryEntry[]
   settings: MagpieSettings
   refreshing: boolean
   onRefreshSingle: (quota: NormalizedQuotaCard) => void
   onTogglePin: (quotaKey: string) => void
-  onDismiss: () => void
+  onDismiss?: () => void
+  navigationTransition?: CommonViewProps["navigationTransition"]
+  embedded?: boolean
+  readOnly?: boolean
 }) {
   const { quota, settings } = props
-  const theme = getTheme(settings.palette)
   const primary = quota.primaryWindow
+  const roll = Motion.metricRoll()
   const isBalanceCard = !quota.hasRealWindows && Boolean(quota.balanceText)
   const isSubscriptionOnly = !quota.hasRealWindows && !quota.balanceText
   const ringColor = quota.hasRealWindows
-    ? quotaHealthColor(primary.remainingPercent, quota.isExhausted, theme)
+    ? quotaHealthColor(primary.remainingPercent, quota.isExhausted)
     : isBalanceCard
-    ? theme.accent
-    : theme.sage
+      ? SystemTint.accent
+      : SystemTint.good
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
 
   const matchedHistory = useMemo(() => {
     const match = props.history.find(
-      (h) =>
-        h.provider === quota.provider &&
-        (!quota.user || !h.user || h.user.toLowerCase() === quota.user.toLowerCase())
+      (h) => h.provider === quota.provider && (h.user || "").toLowerCase() === quota.user.toLowerCase()
     )
     if (!match || !Array.isArray(match.lines)) return null
-    const bestLine = [...match.lines].sort(
-      (a, b) => (b.points?.length || 0) - (a.points?.length || 0)
-    )[0]
+    const bestLine =
+      match.lines.find((line) => line?.name === primary.name && Array.isArray(line.points)) ||
+      match.lines
+        .filter((line) => Array.isArray(line?.points))
+        .sort((a, b) => (b.points?.length ?? 0) - (a.points?.length ?? 0))[0]
     if (!bestLine || !Array.isArray(bestLine.points) || bestLine.points.length < 2) return null
-    return {
-      name: bestLine.name,
-      points: bestLine.points.slice(-30).map((pt) => {
-        const d = new Date(pt.at)
-        const lbl = Number.isNaN(d.getTime())
-          ? pt.at.slice(5, 10)
-          : `${d.getMonth() + 1}/${d.getDate()}`
-        return {
-          label: lbl,
-          left: Math.min(100, Math.max(0, Number(pt.left ?? 0))),
-        }
-      }),
+    const byDay = new Map<string, { timestamp: number; left: number }>()
+    for (const point of bestLine.points) {
+      const timestamp = Date.parse(point?.at)
+      if (!Number.isFinite(timestamp) || !Number.isFinite(point?.left)) continue
+      const label = new Date(timestamp).toISOString().slice(0, 10)
+      const previous = byDay.get(label)
+      if (!previous || timestamp >= previous.timestamp) {
+        byDay.set(label, { timestamp, left: Math.min(100, Math.max(0, point.left)) })
+      }
     }
-  }, [props.history, quota.provider, quota.user])
+    const points = [...byDay.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-45)
+      .map(([day, point]) => ({ label: day.slice(5).replace("-", "/"), left: point.left }))
+    return points.length > 1
+      ? { name: friendlyWindowName(bestLine.name), points, labels: points.map((p) => p.label) }
+      : null
+  }, [props.history, quota.provider, quota.user, primary.name])
 
   const selectedPoint = useMemo(() => {
     if (!matchedHistory || !selectedDate) return null
     return matchedHistory.points.find((p) => p.label === selectedDate) || null
   }, [matchedHistory, selectedDate])
 
-  return (
-    <NavigationStack>
-      <ScrollView
-        navigationTitle={quota.name}
-        navigationBarTitleDisplayMode="inline"
-        background={theme.canvas}
-        toolbar={{
-          topBarTrailing: (
-            <Button title="完成" action={props.onDismiss} />
-          ),
-        }}
-      >
-        <VStack
-          alignment="leading"
-          spacing={Space.sectionGap}
-          padding={{ horizontal: Space.pageX, vertical: 16 }}
-          frame={{ maxWidth: "infinity" }}
-        >
-          {/* 主液位仪表卡 */}
-          <GlassCard paletteId={settings.palette} padding={Space.heroPad} alignment="center" spacing={14}>
+  const pctText = `${Math.round(primary.remainingPercent)}%`
+
+  const page = (
+    <List
+      listStyle="insetGroup"
+      navigationTitle={quota.name}
+      navigationTransition={props.navigationTransition}
+      navigationBarTitleDisplayMode="inline"
+      toolbar={
+        props.embedded
+          ? undefined
+          : {
+              topBarTrailing: <Button title="完成" action={props.onDismiss} />,
+            }
+      }
+    >
+      <Section>
+        <VStack {...insetListRowProps()}>
+          <HeroGlassCard fill={providerCardFill(quota.provider, quota.icon)} alignment="center" spacing={14}>
             <HStack spacing={8} alignment="center">
-              <Image
-                systemName={providerSymbol(quota.provider)}
-                font={16}
-                foregroundStyle={ringColor}
-              />
-              <Text font={Type.section} fontWeight="semibold" foregroundStyle={theme.inkPrimary}>
+              <ProviderIcon id={quota.provider} icon={quota.icon} name={quota.name} size={34} />
+              <Text font={Type.section} fontWeight="semibold">
                 {quota.name}
               </Text>
               {quota.plan ? (
                 <Text
                   font={Type.micro}
                   fontWeight="semibold"
-                  foregroundStyle={theme.inkSecondary}
+                  foregroundStyle="secondaryLabel"
                   padding={{ horizontal: 8, vertical: 3 }}
-                  background={<RoundedRectangle cornerRadius={7} style="continuous" fill={theme.track} />}
+                  background={<RoundedRectangle cornerRadius={7} style="continuous" fill={SystemTint.track} />}
                 >
                   {quota.plan}
                 </Text>
               ) : null}
             </HStack>
 
-            <ProgressRing
-              fraction={primary.remainingPercent / 100}
-              size={124}
-              lineWidth={10}
-              color={ringColor}
-              trackColor={theme.track}
-            >
-              <VStack alignment="center" spacing={2}>
-                <Text
-                  font={isBalanceCard ? 22 : 26}
-                  fontDesign="rounded"
-                  fontWeight="bold"
-                  foregroundStyle={theme.inkPrimary}
-                  monospacedDigit={true}
-                  minScaleFactor={0.75}
-                  allowsTightening={true}
-                  lineLimit={1}
-                  contentTransition="numericText"
-                >
-                  {isBalanceCard
-                    ? quota.balanceText
-                    : isSubscriptionOnly
-                    ? "有效"
-                    : `${Math.round(primary.remainingPercent)}%`}
+            {quota.hasRealWindows ? (
+              <ProgressRing fraction={primary.remainingPercent / 100} size={126} lineWidth={10} color={ringColor}>
+                <VStack alignment="center" spacing={2}>
+                  <Text
+                    font={28}
+                    fontDesign="rounded"
+                    fontWeight="bold"
+                    monospacedDigit={true}
+                    lineLimit={1}
+                    contentTransition={roll ? "numericText" : undefined}
+                    animation={roll ? { animation: roll, value: pctText } : undefined}
+                  >
+                    {pctText}
+                  </Text>
+                  <Text font={Type.caption} foregroundStyle="secondaryLabel">
+                    {primary.displayName}
+                  </Text>
+                </VStack>
+              </ProgressRing>
+            ) : (
+              <VStack spacing={5} alignment="center" padding={{ vertical: 14 }}>
+                <Text font="title2" fontWeight="bold" fontDesign="rounded" monospacedDigit={true}>
+                  {isBalanceCard ? quota.balanceText : quota.plan || "暂无额度数据"}
                 </Text>
-                <Text font={Type.caption} foregroundStyle={theme.inkMuted}>
-                  {primary.displayName}
+                <Text font="footnote" foregroundStyle="secondaryLabel">
+                  {isBalanceCard ? "可用余额" : subscriptionStatus(quota.until)}
                 </Text>
               </VStack>
-            </ProgressRing>
+            )}
 
             <HStack spacing={8} alignment="center">
-              <QuotaHealthPill
-                remainingPercent={primary.remainingPercent}
-                isExhausted={quota.isExhausted}
-                paletteId={settings.palette}
-              />
+              {quota.hasRealWindows ? (
+                <QuotaHealthPill remainingPercent={primary.remainingPercent} isExhausted={quota.isExhausted} />
+              ) : null}
               {quota.resetCardsCount > 0 ? (
                 <StatusPill
                   label={`重置卡 ×${quota.resetCardsCount}`}
-                  color={theme.accent}
-                  background={theme.accentSoft}
+                  color={SystemTint.accent}
                   icon="arrow.counterclockwise"
                 />
               ) : null}
             </HStack>
 
-            <Text font={Type.caption} foregroundStyle={theme.inkMuted} multilineTextAlignment="center">
+            <Text font={Type.caption} foregroundStyle="secondaryLabel" multilineTextAlignment="center">
               {[
                 quota.user ? maskIdentity(quota.user, settings.privacyMask) : "",
-                formatCountdown(primary.resetSecs, primary.resetsAt),
+                quota.hasRealWindows ? formatCountdown(primary.resetSecs, primary.resetsAt) : "",
                 quota.readAt ? `同步于 ${relativeTimeText(quota.readAt)}` : "",
               ]
                 .filter(Boolean)
                 .join(" · ")}
             </Text>
-          </GlassCard>
-
-          {/* 全窗口明细 */}
-          <GlassCard paletteId={settings.palette} padding={Space.cardPad} spacing={12}>
-            <Text font={Type.section} fontWeight="semibold" foregroundStyle={theme.inkPrimary}>
-              配额窗口明细
-            </Text>
-            <VStack alignment="leading" spacing={13} frame={{ maxWidth: "infinity" }}>
-              {quota.windows.map((win, idx) => {
-                const barColor = quotaHealthColor(win.remainingPercent, win.remainingPercent <= 0, theme)
-                return (
-                  <VStack key={`${win.name}-${idx}`} alignment="leading" spacing={6} frame={{ maxWidth: "infinity" }}>
-                    <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-                      <Text font={Type.title} fontWeight="medium" foregroundStyle={theme.inkPrimary}>
-                        {win.displayName}
-                      </Text>
-                      <Spacer />
-                      <Text
-                        font={Type.subhead}
-                        fontWeight="semibold"
-                        foregroundStyle={barColor}
-                        monospacedDigit={true}
-                      >
-                        {win.displayValue || `剩余 ${Math.round(win.remainingPercent)}%`}
-                      </Text>
-                    </HStack>
-                    <FluidBar
-                      fraction={win.remainingPercent / 100}
-                      color={barColor}
-                      trackColor={theme.track}
-                      height={7}
-                    />
-                    <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-                      <Text font={Type.caption} foregroundStyle={theme.inkMuted} monospacedDigit={true}>
-                        {isBalanceCard
-                          ? "按量扣减"
-                          : isSubscriptionOnly && quota.until
-                          ? `有效期至 ${quota.until.slice(0, 10)}`
-                          : formatCountdown(win.resetSecs, win.resetsAt)}
-                      </Text>
-                      <Spacer />
-                      <Text font={Type.caption} foregroundStyle={theme.inkMuted} monospacedDigit={true}>
-                        {quota.hasRealWindows ? `已用 ${Math.round(win.usedPercent)}%` : "非限流窗口"}
-                      </Text>
-                    </HStack>
-                    {idx < quota.windows.length - 1 ? <Hairline paletteId={settings.palette} /> : null}
-                  </VStack>
-                )
-              })}
-            </VStack>
-          </GlassCard>
-
-          {/* 45 天余量走势 */}
-          <GlassCard paletteId={settings.palette} padding={Space.cardPad} spacing={12}>
-            <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-              <VStack alignment="leading" spacing={2}>
-                <Text font={Type.section} fontWeight="semibold" foregroundStyle={theme.inkPrimary}>
-                  近期余量轨迹
-                </Text>
-                <Text font={Type.caption} foregroundStyle={theme.inkMuted} monospacedDigit={true}>
-                  {selectedPoint
-                    ? `${selectedPoint.label} · 剩余 ${Math.round(selectedPoint.left)}%`
-                    : matchedHistory
-                    ? `${matchedHistory.name} · 滑动查看每日余量`
-                    : "最长 45 天窗口余量记录"}
-                </Text>
-              </VStack>
-              <Spacer />
-            </HStack>
-
-            {matchedHistory ? (
-              <Chart
-                frame={{ maxWidth: "infinity", height: 150 }}
-                chartLegend="hidden"
-                chartYScale={{ domain: { from: 0, to: 100 }, type: "linear" }}
-                chartXSelection={{
-                  value: selectedDate,
-                  onChanged: (next: string | number | null) =>
-                    setSelectedDate(next == null ? null : String(next)),
-                  valueType: "string",
-                }}
-                chartXAxis={{
-                  values: { type: "automatic", desiredCount: 4 },
-                  gridLine: false,
-                  tick: false,
-                }}
-                chartYAxis={{
-                  position: "leading",
-                  values: { type: "values", values: [0, 50, 100] },
-                  gridLine: { stroke: { lineWidth: 0.5, dash: [3, 3] } },
-                  tick: false,
-                }}
-              >
-                <AreaChart
-                  marks={matchedHistory.points.map((pt) => ({
-                    label: pt.label,
-                    value: pt.left,
-                    interpolationMethod: "catmullRom",
-                    foregroundStyle: theme.accentSoft,
-                  }))}
-                />
-                <LineChart
-                  marks={matchedHistory.points.map((pt) => ({
-                    label: pt.label,
-                    value: pt.left,
-                    interpolationMethod: "catmullRom",
-                    foregroundStyle: ringColor,
-                    lineStyle: { lineWidth: 2.2, lineCap: "round" },
-                  }))}
-                />
-                {selectedPoint ? (
-                  <RuleLineForLabelChart
-                    marks={[
-                      {
-                        label: selectedPoint.label,
-                        foregroundStyle: theme.hairline,
-                        annotation: {
-                          position: "top",
-                          overflowResolution: { x: "fit", y: "disabled" },
-                          content: (
-                            <ZStack
-                              padding={{ horizontal: 8, vertical: 4 }}
-                              background={
-                                <RoundedRectangle
-                                  cornerRadius={8}
-                                  style="continuous"
-                                  fill={theme.surfaceElevated}
-                                />
-                              }
-                            >
-                              <Text
-                                font={Type.micro}
-                                fontWeight="semibold"
-                                foregroundStyle={theme.inkPrimary}
-                                monospacedDigit={true}
-                              >
-                                {`${selectedPoint.label} · ${Math.round(selectedPoint.left)}%`}
-                              </Text>
-                            </ZStack>
-                          ),
-                        },
-                      },
-                    ]}
-                  />
-                ) : null}
-              </Chart>
-            ) : (
-              <QuietEmptyState
-                systemImage="chart.line.uptrend.xyaxis"
-                title="历史轨迹积累中"
-                message="Magpie 收集到至少两次该账号的配额采样后，这里会自动绘出消耗曲线。"
-                paletteId={settings.palette}
-              />
-            )}
-          </GlassCard>
-
-          {/* 底部操作 */}
-          <HStack spacing={10} frame={{ maxWidth: "infinity" }}>
-            <Button
-              buttonStyle={adaptiveProminentButtonStyle()}
-              disabled={props.refreshing}
-              frame={{ maxWidth: "infinity" }}
-              action={() => {
-                hapticLight()
-                props.onRefreshSingle(quota)
-              }}
-            >
-              <HStack spacing={6} alignment="center" frame={{ maxWidth: "infinity" }}>
-                <Image systemName="arrow.clockwise" font={14} />
-                <Text font={Type.body} fontWeight="semibold">
-                  {props.refreshing ? "正在向远程刷新..." : "立即刷新此账号"}
-                </Text>
-              </HStack>
-            </Button>
-
-            <Button
-              buttonStyle={adaptiveSecondaryButtonStyle()}
-              action={() => {
-                hapticLight()
-                props.onTogglePin(quota.key)
-              }}
-            >
-              <HStack spacing={5} alignment="center">
-                <Image
-                  systemName={quota.pinned ? "pin.slash.fill" : "pin.fill"}
-                  font={13}
-                />
-                <Text font={Type.body} fontWeight="medium">
-                  {quota.pinned ? "取消置顶" : "置顶"}
-                </Text>
-              </HStack>
-            </Button>
-          </HStack>
+          </HeroGlassCard>
         </VStack>
-      </ScrollView>
-    </NavigationStack>
+      </Section>
+
+      {quota.hasRealWindows ? (
+        <Section header={<Text>配额窗口明细</Text>}>
+          {quota.windows.map((win, idx) => {
+            const barColor = quotaHealthColor(win.remainingPercent, win.remainingPercent <= 0)
+            return (
+              <VStack key={`${win.name}-${idx}`} alignment="leading" spacing={6} padding={{ vertical: 3 }}>
+                <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+                  <Text font={Type.subhead} fontWeight="semibold">
+                    {win.displayName}
+                  </Text>
+                  <Spacer />
+                  <Text font={Type.subhead} fontWeight="semibold" fontDesign="rounded" foregroundStyle={barColor} monospacedDigit={true}>
+                    {win.displayValue || `剩余 ${Math.round(win.remainingPercent)}%`}
+                  </Text>
+                </HStack>
+                <QuotaProgressBar
+                  fraction={win.remainingPercent / 100}
+                  remainingPercent={win.remainingPercent}
+                  isExhausted={win.remainingPercent <= 0}
+                />
+                <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+                  <Text font={Type.caption} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                    {isBalanceCard
+                      ? "按量扣减"
+                      : isSubscriptionOnly
+                        ? subscriptionStatus(quota.until)
+                        : formatCountdown(win.resetSecs, win.resetsAt)}
+                  </Text>
+                  <Spacer />
+                  <Text font={Type.caption} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                    {`已用 ${Math.round(win.usedPercent)}%`}
+                  </Text>
+                </HStack>
+              </VStack>
+            )
+          })}
+        </Section>
+      ) : null}
+
+      {quota.hasRealWindows ? (
+        <Section header={<Text>近期余量走势</Text>}>
+          <VStack {...insetListRowProps()}>
+            <SurfaceCard spacing={10}>
+              <Text font={Type.caption} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                {selectedPoint
+                  ? `${selectedPoint.label} · 剩余 ${Math.round(selectedPoint.left)}%`
+                  : matchedHistory
+                    ? `${matchedHistory.name} · 横向拖动查看每日余量`
+                    : "最长 45 天窗口余量记录"}
+              </Text>
+
+              {matchedHistory ? (
+                <Chart
+                  frame={{ maxWidth: "infinity", height: 155 }}
+                  chartLegend="hidden"
+                  chartYScale={{ domain: { from: 0, to: 100 }, type: "linear" }}
+                  chartXSelection={{
+                    value: selectedDate,
+                    onChanged: (next: string | number | null) => setSelectedDate(next == null ? null : String(next)),
+                    valueType: "string",
+                  }}
+                  chartXAxis="hidden"
+                  chartYAxis={{
+                    position: "leading",
+                    values: { type: "values", values: [0, 50, 100] },
+                    gridLine: { stroke: { lineWidth: 0.5, dash: [3, 3] } },
+                    tick: false,
+                  }}
+                >
+                  <AreaChart
+                    marks={matchedHistory.points.map((pt) => ({
+                      label: pt.label,
+                      value: pt.left,
+                      interpolationMethod: "monotone",
+                      foregroundStyle: SystemTint.badgeBg,
+                    }))}
+                  />
+                  <LineChart
+                    marks={matchedHistory.points.map((pt) => ({
+                      label: pt.label,
+                      value: pt.left,
+                      interpolationMethod: "monotone",
+                      foregroundStyle: ringColor,
+                      lineStyle: { lineWidth: 2.2, lineCap: "round" },
+                    }))}
+                  />
+                  {selectedPoint ? (
+                    <RuleLineForLabelChart
+                      marks={[
+                        {
+                          label: selectedPoint.label,
+                          foregroundStyle: SystemTint.hairline,
+                          annotation: {
+                            position: "top",
+                            overflowResolution: { x: "fit", y: "disabled" },
+                            content: (
+                              <ZStack
+                                padding={{ horizontal: 8, vertical: 4 }}
+                                background={<RoundedRectangle cornerRadius={8} style="continuous" fill={SystemTint.surface} />}
+                              >
+                                <Text font={Type.micro} fontWeight="semibold" monospacedDigit={true}>
+                                  {`${selectedPoint.label} · ${Math.round(selectedPoint.left)}%`}
+                                </Text>
+                              </ZStack>
+                            ),
+                          },
+                        },
+                      ]}
+                    />
+                  ) : null}
+                </Chart>
+              ) : (
+                <QuietEmptyState
+                  systemImage="chart.line.uptrend.xyaxis"
+                  title="历史轨迹积累中"
+                  message="Magpie 收集到至少两次该账号配额采样后会自动绘出曲线。"
+                />
+              )}
+              {matchedHistory ? <ChartDates labels={matchedHistory.labels} /> : null}
+            </SurfaceCard>
+          </VStack>
+        </Section>
+      ) : null}
+
+      <Section>
+        <HStack spacing={10} {...insetListRowProps()}>
+          <Button
+            buttonStyle={adaptiveProminentButtonStyle()}
+            disabled={props.refreshing || props.readOnly}
+            frame={{ maxWidth: "infinity" }}
+            action={() => {
+              hapticLight()
+              props.onRefreshSingle(quota)
+            }}
+          >
+            <HStack spacing={6} alignment="center" frame={{ maxWidth: "infinity" }}>
+              <Image systemName="arrow.clockwise" font={14} />
+              <Text font={Type.body} fontWeight="semibold">
+                {props.refreshing ? "正在刷新..." : "立即刷新此账号"}
+              </Text>
+            </HStack>
+          </Button>
+
+          <Button
+            buttonStyle={adaptiveSecondaryButtonStyle()}
+            action={() => {
+              hapticLight()
+              props.onTogglePin(quota.key)
+            }}
+          >
+            <HStack spacing={5} alignment="center">
+              <Image systemName={quota.pinned ? "pin.slash.fill" : "pin.fill"} font={13} />
+              <Text font={Type.body} fontWeight="medium">
+                {quota.pinned ? "取消置顶" : "置顶"}
+              </Text>
+            </HStack>
+          </Button>
+        </HStack>
+      </Section>
+    </List>
   )
+
+  return props.embedded ? page : <NavigationStack>{page}</NavigationStack>
 }
