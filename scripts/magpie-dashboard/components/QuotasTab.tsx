@@ -170,6 +170,7 @@ function MultiWindowQuotaCard({ quota, privacy }: { quota: NormalizedQuotaCard; 
 
   return (
     <SurfaceCard fill={providerCardFill(quota.provider, quota.icon)} spacing={11} padding={14}>
+      {/* Card Header */}
       <HStack spacing={10} alignment="center" frame={{ maxWidth: "infinity" }}>
         <ProviderIcon id={quota.provider} icon={quota.icon} name={quota.name} size={38} />
         <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
@@ -204,6 +205,7 @@ function MultiWindowQuotaCard({ quota, privacy }: { quota: NormalizedQuotaCard; 
         <Image systemName="chevron.right" font={11} foregroundStyle="secondaryLabel" />
       </HStack>
 
+      {/* Multi-Window Progress Rows */}
       {quota.hasRealWindows ? (
         <VStack spacing={8} frame={{ maxWidth: "infinity" }}>
           {displayWindows.map((win, idx) => {
@@ -240,6 +242,7 @@ function MultiWindowQuotaCard({ quota, privacy }: { quota: NormalizedQuotaCard; 
         </HStack>
       )}
 
+      {/* Footer Meta */}
       {(quota.resetCardsCount > 0 || quota.readAt) ? (
         <HStack spacing={8} alignment="center" frame={{ maxWidth: "infinity" }}>
           {quota.resetCardsCount > 0 ? (

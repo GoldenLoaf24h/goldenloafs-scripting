@@ -116,6 +116,10 @@ const MAGPIE_PNG_ICONS = new Set([
 
 type RGB = readonly [number, number, number]
 
+/**
+ * Pre-mapped brand colors for instant O(1) card tinting without blocking main-thread
+ * pixel quantization (`dominantColors`) during list scrolling.
+ */
 const STATIC_BRAND_RGB: Record<string, RGB> = {
   codex: [16, 163, 127],
   openAIAPI: [16, 163, 127],

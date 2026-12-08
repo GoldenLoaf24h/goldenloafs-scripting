@@ -93,6 +93,7 @@ export function OverviewTab(props: {
   const avgTtft = usage.timed && usage.timed > 0 ? (usage.ttft_ms || 0) / usage.timed : 0
   const decodeSpeed = formatDecodeSpeed(usage.decode_out, usage.decode_ms)
 
+  // Embedded hero sparkline data (compact last 16 buckets)
   const heroSparkline = useMemo(() => {
     const pts = (usage.series ?? []).slice(-16)
     return pts.map((b, i) => ({
@@ -111,6 +112,7 @@ export function OverviewTab(props: {
 
   return (
     <>
+      {/* 1. 液态玻璃消费与省钱主仪表盘（内嵌微型脉冲趋势图） */}
       <Section>
         <VStack {...insetListRowProps()}>
           <HeroGlassCard fill={spendHeroGradient(savedUsd > 0, snapshot.gatewayPaused)} spacing={13}>
@@ -177,6 +179,7 @@ export function OverviewTab(props: {
                 )}
               </VStack>
 
+              {/* 内嵌迷你脉冲曲线图 */}
               {heroSparkline.length >= 3 ? (
                 <Chart frame={{ width: 112, height: 56 }} chartLegend="hidden" chartXAxis="hidden" chartYAxis="hidden">
                   <AreaChart
@@ -213,6 +216,7 @@ export function OverviewTab(props: {
           </HeroGlassCard>
         </VStack>
 
+        {/* 2. 非对称双栏 Bento 遥测卡 */}
         <VStack {...insetListRowProps()} padding={{ top: 10 }}>
           <LazyVGrid
             columns={[
@@ -221,6 +225,7 @@ export function OverviewTab(props: {
             ]}
             spacing={10}
           >
+            {/* 左卡：缓存效率与环形仪 */}
             <SurfaceCard padding={13} spacing={8}>
               <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
                 <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel">
@@ -258,6 +263,7 @@ export function OverviewTab(props: {
               </HStack>
             </SurfaceCard>
 
+            {/* 右卡：首字响应与吞吐速率 */}
             <SurfaceCard padding={13} spacing={8}>
               <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
                 <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel">
@@ -286,6 +292,7 @@ export function OverviewTab(props: {
           </LazyVGrid>
         </VStack>
 
+        {/* 快捷进入二级网关管控 */}
         <Button buttonStyle="plain" action={() => props.onOpenRouting("control")}>
           <HStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
             <Image systemName="slider.horizontal.3" font={14} foregroundStyle={SystemTint.accent} />
@@ -305,6 +312,7 @@ export function OverviewTab(props: {
         </Button>
       </Section>
 
+      {/* 3. 横向额度雷达条（弹簧缩放动画 + Hero Zoom 进入二级详情页） */}
       {realQuotas.length > 0 ? (
         <Section
           header={
@@ -390,6 +398,7 @@ export function OverviewTab(props: {
         </Section>
       ) : null}
 
+      {/* 4. 用量与省钱交互趋势图 + 二级深度分析入口 */}
       <Section
         header={
           <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
@@ -415,6 +424,7 @@ export function OverviewTab(props: {
         </VStack>
       </Section>
 
+      {/* 5. Top 模型分布（带展开明细与深度分析跳转） */}
       {usage.models?.length ? (
         <Section header={<Text>主力模型占比</Text>}>
           <VStack {...insetListRowProps()}>
@@ -428,6 +438,7 @@ export function OverviewTab(props: {
         </Section>
       ) : null}
 
+      {/* 6. 轻量级历史活跃度热力图 */}
       {snapshot.heatmap.length > 0 ? (
         <Section header={<Text>历史活跃度</Text>}>
           <VStack {...insetListRowProps()}>

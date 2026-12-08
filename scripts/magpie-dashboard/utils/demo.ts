@@ -22,6 +22,7 @@ const DEMO_QUOTAS: NormalizedQuotaCard[] = [
     key: "codex:team@example.com",
     provider: "codex",
     name: "ChatGPT",
+    icon: "codex-color",
     plan: "Team",
     user: "team@example.com",
     hasRealWindows: true,
@@ -62,6 +63,7 @@ const DEMO_QUOTAS: NormalizedQuotaCard[] = [
     key: "claude:pro@company.ai",
     provider: "claude",
     name: "Claude",
+    icon: "claude-color",
     plan: "Pro",
     user: "pro@company.ai",
     hasRealWindows: true,
@@ -93,9 +95,11 @@ const DEMO_QUOTAS: NormalizedQuotaCard[] = [
     key: "deepseek:api-wallet",
     provider: "deepseek",
     name: "DeepSeek",
+    icon: "deepseek-color",
     plan: "按量计费",
     user: "api-wallet",
     hasRealWindows: false,
+    isBalanceOnly: true,
     balanceText: "¥24.00",
     windows: [
       {
@@ -129,6 +133,7 @@ const DEMO_QUOTAS: NormalizedQuotaCard[] = [
     key: "workbuddy:free@team",
     provider: "workbuddy",
     name: "WorkBuddy",
+    icon: "workbuddy-color",
     plan: "Free",
     user: "free@team",
     hasRealWindows: true,
@@ -164,6 +169,7 @@ const DEMO_AGENTS: NormalizedAgentControl[] = [
   {
     id: "codex",
     name: "Codex",
+    icon: "codex-color",
     wired: true,
     native: true,
     primaryFieldKey: "model",
@@ -180,6 +186,7 @@ const DEMO_AGENTS: NormalizedAgentControl[] = [
   {
     id: "claude",
     name: "Claude Code",
+    icon: "claudecode-color",
     wired: true,
     native: true,
     primaryFieldKey: "model",
@@ -195,6 +202,7 @@ const DEMO_AGENTS: NormalizedAgentControl[] = [
   {
     id: "gemini",
     name: "Gemini CLI",
+    icon: "antigravity-color",
     wired: false,
     native: true,
     primaryFieldKey: "model",
@@ -210,34 +218,79 @@ const DEMO_AGENTS: NormalizedAgentControl[] = [
 
 function buildDemoTraces(): NormalizedTraceItem[] {
   const now = Date.now()
+  const autoOrder = [
+    { id: "workbuddy/deepseek-v4.1-flash", provider: "workbuddy", name: "WorkBuddy Free", model: "deepseek-v4.1-flash", used: 32 },
+    { id: "raccoon/sn-deepseek-v4-1-flash", provider: "raccoon", name: "Raccoon Pro", model: "sn-deepseek-v4-1-flash", used: 18 },
+    { id: "codex/gpt-6.2-astra", provider: "codex", name: "Codex Team", model: "gpt-6.2-astra", used: 41 },
+    { id: "claude/claude-opus-5.5", provider: "claude", name: "Claude Max", model: "claude-opus-5.5", used: 26 },
+    { id: "antigravity/gemini-4-neon", provider: "antigravity", name: "Antigravity CLI", model: "gemini-4-neon", used: 15 },
+    { id: "kimi/kimi-k3-turbo", provider: "kimi", name: "Kimi Pool", model: "kimi-k3-turbo", used: 9 },
+  ]
   return Array.from({ length: 24 }, (_, idx) => {
-    const status = idx === 5 || idx === 17 ? 500 : idx === 11 ? 429 : 200
-    const rerouted = status !== 200
+    const inFlight = idx === 0
+    const rerouted = idx === 1 || idx === 5 || idx === 11 || idx === 17
+    const isError = idx === 5 || idx === 17
+    const status = inFlight ? 0 : isError ? 502 : 200
+    const agent = idx % 3 === 0 ? "codex" : idx % 3 === 1 ? "claude" : "gemini"
+    const isAuto = idx % 2 === 0 || idx === 1
     return {
-      id: now - idx * 23_000,
+      id: now - idx * 14_000,
       seq: 80_000 - idx,
-      time: new Date(now - idx * 23_000).toISOString(),
-      agent: idx % 3 === 0 ? "codex" : idx % 3 === 1 ? "claude" : "gemini",
-      requestedModel: idx % 2 === 0 ? "group/auto" : "group/claude-opus-5.5",
-      servedModel: idx % 2 === 0 ? "deepseek-v4.1-flash" : "claude-opus-5.5",
-      provider: idx % 2 === 0 ? "workbuddy" : "claude",
-      groupName: idx % 2 === 0 ? "Auto" : "Claude Opus 5.5",
-      done: idx > 0,
+      time: new Date(now - idx * 14_000).toISOString(),
+      agent,
+      session: `sess-${(idx % 4) + 1}`,
+      kind: "responses",
+      requestedModel: isAuto ? "group/auto" : "group/claude-opus-5.5",
+      servedModel: rerouted ? "sn-deepseek-v4-1-flash" : isAuto ? "deepseek-v4.1-flash" : "claude-opus-5.5",
+      provider: rerouted ? "raccoon" : isAuto ? "workbuddy" : "claude",
+      effort: idx % 3 === 0 ? "high" : idx % 2 === 0 ? "medium -> high" : undefined,
+      groupId: isAuto ? "auto" : "opus",
+      groupName: isAuto ? "Auto" : "Claude Opus 5.5",
+      groupRouting: isAuto ? "expiring" : "priority",
+      done: !inFlight,
       status,
+      error: isError ? "upstream gateway 502 timeout" : undefined,
       rerouted,
-      isError: status >= 400,
-      ms: 1400 + (idx * 370) % 5200,
-      tokens: 4200 + (idx * 811) % 18_000,
-      outTokens: 380 + (idx * 97) % 1600,
-      costUsd: 0.003 + (idx % 7) * 0.0024,
-      tries:
-        rerouted
+      isError,
+      ms: inFlight ? 1280 : 1400 + ((idx * 370) % 4800),
+      tokens: inFlight ? 14_200 : 4200 + ((idx * 811) % 24_000),
+      outTokens: inFlight ? 420 : 380 + ((idx * 97) % 1600),
+      costUsd: inFlight ? 0.004 : 0.003 + (idx % 7) * 0.0024,
+      tries: inFlight
+        ? [{ id: "workbuddy/deepseek-v4.1-flash", model: "deepseek-v4.1-flash", done: false, status: 0, ms: 1280, served: "deepseek-v4.1-flash" }]
+        : rerouted
           ? [
-              { model: "workbuddy/deepseek-v4.1-flash", status, ms: 980, done: true, served: "workbuddy" },
-              { model: "raccoon/sn-deepseek-v4-1-flash-1017", status: 200, ms: 820, done: true, served: "raccoon" },
+              {
+                id: "workbuddy/deepseek-v4.1-flash",
+                model: "deepseek-v4.1-flash",
+                status: 429,
+                ms: 420,
+                done: true,
+                served: "deepseek-v4.1-flash",
+                error: "429 rate_limit_exceeded",
+              },
+              {
+                id: "raccoon/sn-deepseek-v4-1-flash",
+                model: "sn-deepseek-v4-1-flash",
+                status: isError ? 502 : 200,
+                ms: 1180,
+                done: true,
+                served: "sn-deepseek-v4-1-flash",
+                error: isError ? "upstream gateway 502 timeout" : undefined,
+              },
             ]
-          : [{ model: "codex/gpt-6.2-astra", status: 200, ms: 1600, done: true, served: "codex" }],
-      orderCount: 6,
+          : [
+              {
+                id: isAuto ? "workbuddy/deepseek-v4.1-flash" : "claude/claude-opus-5.5",
+                model: isAuto ? "deepseek-v4.1-flash" : "claude-opus-5.5",
+                status: 200,
+                ms: 1400 + ((idx * 370) % 2400),
+                done: true,
+                served: isAuto ? "deepseek-v4.1-flash" : "claude-opus-5.5",
+              },
+            ],
+      order: autoOrder,
+      orderCount: autoOrder.length,
     }
   })
 }
@@ -403,6 +456,7 @@ const DEMO_COOLDOWNS: NormalizedCooldownItem[] = [
     key: "claude-pro@company.ai",
     providerId: "claude",
     providerName: "Claude",
+    providerIcon: "claude-color",
     subject: "pro@company.ai",
     model: "claude-opus-5.5",
     until: isoPlus(1.2),
@@ -444,7 +498,18 @@ export function buildDemoSnapshot(period: "today" | "7d" | "30d" = "today"): Das
     isDemo: true,
     fxRate: 6.68063,
     gatewayPaused: false,
+    gatewayRunning: true,
+    gatewayMine: true,
     servedModelsCount: 20,
+    iconMap: {
+      codex: "codex-color",
+      claude: "claudecode-color",
+      "claude-desktop": "claude-color",
+      deepseek: "deepseek-color",
+      workbuddy: "workbuddy-color",
+      gemini: "antigravity-color",
+      "agy-cli": "antigravity-color",
+    },
     traffic: { up: 6_149_739_364, down: 19_440_776, requests: 3 },
     usage: {
       period,
@@ -478,6 +543,12 @@ export function buildDemoSnapshot(period: "today" | "7d" | "30d" = "today"): Das
         ttft_ms: Math.round(p.calls * 8100),
         timed: p.calls,
       })),
+      models: [
+        { id: "codex/gpt-6.2-astra", name: "gpt-6.2-astra", provider: "codex", calls: 420, cost: 8.6 },
+        { id: "claude/claude-opus-5.5", name: "claude-opus-5.5", provider: "claude", calls: 290, cost: 7.4 },
+        { id: "deepseek/deepseek-v4.1-flash", name: "deepseek-v4.1-flash", provider: "deepseek", calls: 980, cost: 3.1 },
+        { id: "workbuddy/gemini-4-neon", name: "gemini-4-neon", provider: "workbuddy", calls: 310, cost: 2.2 },
+      ],
     },
     saved: {
       period,

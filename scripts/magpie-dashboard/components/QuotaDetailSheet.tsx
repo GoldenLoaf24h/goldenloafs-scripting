@@ -39,7 +39,6 @@ import { ProviderIcon, providerCardFill } from "./ProviderIcon"
 import { HeroGlassCard, insetListRowProps, SurfaceCard } from "./Surface"
 
 export function QuotaDetailSheet(props: {
-  key?: string
   quota: NormalizedQuotaCard
   history: MagpieQuotaHistoryEntry[]
   settings: MagpieSettings
@@ -114,6 +113,7 @@ export function QuotaDetailSheet(props: {
             }
       }
     >
+      {/* 主液态玻璃仪表卡 */}
       <Section>
         <VStack {...insetListRowProps()}>
           <HeroGlassCard fill={providerCardFill(quota.provider, quota.icon)} alignment="center" spacing={14}>
@@ -191,6 +191,7 @@ export function QuotaDetailSheet(props: {
         </VStack>
       </Section>
 
+      {/* 全窗口明细 */}
       {quota.hasRealWindows ? (
         <Section header={<Text>配额窗口明细</Text>}>
           {quota.windows.map((win, idx) => {
@@ -230,6 +231,7 @@ export function QuotaDetailSheet(props: {
         </Section>
       ) : null}
 
+      {/* 45 天余量走势图 */}
       {quota.hasRealWindows ? (
         <Section header={<Text>近期余量走势</Text>}>
           <VStack {...insetListRowProps()}>
@@ -315,6 +317,7 @@ export function QuotaDetailSheet(props: {
         </Section>
       ) : null}
 
+      {/* 底部操作 */}
       <Section>
         <HStack spacing={10} {...insetListRowProps()}>
           <Button

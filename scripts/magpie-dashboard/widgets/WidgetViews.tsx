@@ -102,7 +102,7 @@ function MiniPulseBars({ series, height = 28 }: { series: Array<{ label: string;
   )
 }
 
-function QuotaLine({ quota }: { key?: string; quota: NormalizedQuotaCard }) {
+function QuotaLine({ quota }: { quota: NormalizedQuotaCard }) {
   const win = quota.primaryWindow
   const pct = Math.round(win.remainingPercent)
   const color = quotaHealthColor(pct, quota.isExhausted)
