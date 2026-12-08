@@ -1,16 +1,20 @@
 import {
   BarChart,
+  Button,
   Capsule,
   Chart,
   HStack,
   Image,
+  LineCategoryChart,
   List,
+  Picker,
   RoundedRectangle,
   Section,
   Spacer,
   Text,
   VStack,
   useMemo,
+  useState,
   type CommonViewProps,
 } from "scripting"
 import type {
@@ -33,7 +37,8 @@ import {
   relativeTimeText,
   shortModelName,
 } from "../utils/format"
-import { heroAccentGradient, Radius, spendHeroGradient, SystemTint, Type } from "../utils/theme"
+import { hapticLight, hapticSelection, Motion, runWithSpring } from "../utils/motion"
+import { HEATMAP_LEVELS, heroAccentGradient, Radius, spendHeroGradient, SystemTint, Type } from "../utils/theme"
 import { QuietEmptyState, QuotaProgressBar, StatTile, StatusDot, StatusPill } from "./Primitives"
 import { ProviderIcon } from "./ProviderIcon"
 import { CandidateProviderPoolSection, mergeCandidateLadder } from "./LiveRouteStage"
@@ -506,6 +511,184 @@ export function TraceDetailView(props: {
             <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={1}>{trace.session}</Text>
           </HStack>
         ) : null}
+      </Section>
+    </List>
+  )
+}
+
+/**
+ * 二级页面 5：供应商候选池全景（严格按提供商合并，展开看全部账号顺位）
+ */
+export function CandidatePoolDetailView(props: {
+  trace: NormalizedTraceItem
+  snapshot: DashboardSnapshot
+  navigationTransition?: CommonViewProps["navigationTransition"]
+}) {
+  const { trace, snapshot } = props
+  const candidates = useMemo(() => mergeCandidateLadder(trace), [trace])
+  return (
+    <List
+      listStyle="insetGroup"
+      navigationTitle="供应商候选池"
+      navigationBarTitleDisplayMode="inline"
+      navigationTransition={props.navigationTransition}
+    >
+      <Section>
+        <VStack {...insetListRowProps()}>
+          <HeroGlassCard fill={heroAccentGradient("#5856D6")} spacing={8}>
+            <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
+              <ProviderIcon id={trace.agent} icon={trace.agentIcon || snapshot.iconMap[trace.agent]} name={trace.agent} size={32} />
+              <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                <Text font={Type.title} fontWeight="bold" lineLimit={1}>
+                  {`${trace.groupName || "路由池"} · ${candidates.length} 路候选`}
+                </Text>
+                <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={1}>
+                  {`${trace.agent} 请求 ${shortModelName(trace.requestedModel)} · 命中 ${shortModelName(trace.servedModel)}`}
+                </Text>
+              </VStack>
+            </HStack>
+          </HeroGlassCard>
+        </VStack>
+      </Section>
+
+      <CandidateProviderPoolSection snapshot={snapshot} candidates={candidates} />
+    </List>
+  )
+}
+
+/**
+ * 二级页面 6：全部实时请求流（筛选 + 点击直接进入三级单条诊断）
+ */
+export function TraceStreamDetailView(props: {
+  snapshot: DashboardSnapshot
+  settings: MagpieSettings
+  navigationTransition?: CommonViewProps["navigationTransition"]
+  onSelectTrace: (trace: NormalizedTraceItem) => void
+}) {
+  const { snapshot, settings } = props
+  const [filter, setFilter] = useState<"all" | "active" | "rerouted" | "errors">("all")
+  const discAnim = Motion.disclosure()
+  const activeCount = useMemo(() => snapshot.traces.filter((t) => !t.done).length, [snapshot.traces])
+
+  const filtered = useMemo(() => {
+    const list = snapshot.traces.slice(0, 60)
+    if (filter === "active") return list.filter((t) => !t.done)
+    if (filter === "rerouted") return list.filter((t) => t.rerouted)
+    if (filter === "errors") return list.filter((t) => t.isError)
+    return list
+  }, [snapshot.traces, filter])
+
+  return (
+    <List
+      listStyle="insetGroup"
+      navigationTitle="全部请求轨迹"
+      navigationBarTitleDisplayMode="inline"
+      navigationTransition={props.navigationTransition}
+    >
+      <Section>
+        <VStack {...insetListRowProps()}>
+          <Picker
+            title="轨迹筛选"
+            pickerStyle="segmented"
+            value={filter}
+            onChanged={(next: string) => {
+              hapticSelection()
+              runWithSpring(() => setFilter(next as "all" | "active" | "rerouted" | "errors"), discAnim)
+            }}
+          >
+            <Text tag="all">{`全部(${snapshot.traces.length})`}</Text>
+            <Text tag="active">{activeCount > 0 ? `进行中(${activeCount})` : "进行中"}</Text>
+            <Text tag="rerouted">已改路</Text>
+            <Text tag="errors">异常</Text>
+          </Picker>
+        </VStack>
+      </Section>
+
+      <Section header={<Text>{`实时轨迹流 (${filtered.length})`}</Text>}>
+        {filtered.length > 0 ? (
+          filtered.map((trace) => {
+            const dotColor = trace.isError
+              ? SystemTint.danger
+              : !trace.done
+                ? SystemTint.info
+                : trace.rerouted
+                  ? SystemTint.warn
+                  : SystemTint.good
+            const metaParts = [
+              formatClockHHMMSS(trace.time),
+              trace.groupName || trace.agent,
+              trace.tokens > 0 ? `${formatTokensCompact(trace.tokens)} tok` : "",
+              trace.costUsd > 0 ? formatMoney(trace.costUsd, settings.currency, snapshot.fxRate) : "",
+            ].filter(Boolean)
+
+            return (
+              <Button
+                key={trace.id}
+                buttonStyle="plain"
+                action={() => {
+                  hapticLight()
+                  props.onSelectTrace(trace)
+                }}
+              >
+                <HStack spacing={9} alignment="center" padding={{ vertical: 3 }} frame={{ maxWidth: "infinity" }}>
+                  <StatusDot color={dotColor} size={7} />
+                  <ProviderIcon
+                    id={trace.order?.[0]?.provider || trace.provider}
+                    icon={snapshot.iconMap[trace.order?.[0]?.provider || ""] || trace.providerIcon || snapshot.iconMap[trace.provider]}
+                    name={trace.order?.[0]?.name || trace.provider || trace.servedModel}
+                    size={26}
+                  />
+                  <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                    <HStack spacing={5} alignment="center">
+                      <Text font={Type.subhead} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
+                        {shortModelName(trace.servedModel)}
+                      </Text>
+                      {trace.effort ? (
+                        <Text
+                          font={9.5}
+                          foregroundStyle="secondaryLabel"
+                          padding={{ horizontal: 4.5, vertical: 1 }}
+                          background={<Capsule fill={SystemTint.badgeBg} />}
+                        >
+                          {trace.effort}
+                        </Text>
+                      ) : null}
+                      {trace.rerouted ? (
+                        <Text
+                          font={9.5}
+                          fontWeight="semibold"
+                          foregroundStyle={SystemTint.warn}
+                          padding={{ horizontal: 4.5, vertical: 1 }}
+                          background={<Capsule fill={SystemTint.warn} opacity={0.14} />}
+                        >
+                          {`×${trace.tries.length}`}
+                        </Text>
+                      ) : null}
+                    </HStack>
+                    <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+                      {metaParts.join(" · ")}
+                    </Text>
+                  </VStack>
+                  <Text
+                    font={Type.caption}
+                    fontWeight={!trace.done || trace.isError ? "semibold" : "medium"}
+                    foregroundStyle={!trace.done || trace.isError ? dotColor : "secondaryLabel"}
+                    monospacedDigit={true}
+                  >
+                    {trace.done ? formatLatency(trace.ms) : "流式中"}
+                  </Text>
+                  <Image systemName="chevron.right" font={10.5} foregroundStyle="tertiaryLabel" />
+                </HStack>
+              </Button>
+            )
+          })
+        ) : (
+          <QuietEmptyState
+            systemImage="point.3.connected.trianglepath.dotted"
+            title="该筛选下暂无记录"
+            message="Agent 通过 Magpie 发起请求后会实时同步于此。"
+          />
+        )}
       </Section>
     </List>
   )

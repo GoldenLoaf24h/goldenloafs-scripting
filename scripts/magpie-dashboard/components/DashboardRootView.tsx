@@ -46,7 +46,7 @@ import {
   saveSettings,
 } from "../utils/storage"
 import { adaptiveProminentButtonStyle, spendHeroGradient, supportsZoomTransition, SystemTint, Type } from "../utils/theme"
-import { AnalyticsDetailView, McpServerDetailView, RoutingGroupDetailView, TraceDetailView } from "./DetailViews"
+import { AnalyticsDetailView, CandidatePoolDetailView, McpServerDetailView, RoutingGroupDetailView, TraceDetailView, TraceStreamDetailView } from "./DetailViews"
 import { HealthTab } from "./HealthTab"
 import { OverviewTab } from "./OverviewTab"
 import { InlineBanner } from "./Primitives"
@@ -67,6 +67,8 @@ type DetailRoute =
   | { kind: "group"; group: MagpieGroupEntry; source: string }
   | { kind: "mcp"; server: MagpieMcpServer; source: string }
   | { kind: "trace"; trace: NormalizedTraceItem; source: string }
+  | { kind: "pool"; trace: NormalizedTraceItem; source: string }
+  | { kind: "stream"; source: string }
   | null
 
 const TAB_META = [
@@ -392,6 +394,19 @@ export function DashboardRootView({
           settings={settings}
           navigationTransition={zoomTransition(detail.source)}
         />
+      ) : detail?.kind === "pool" && snapshot ? (
+        <CandidatePoolDetailView
+          trace={snapshot.traces.find((t) => t.id === detail.trace.id) ?? detail.trace}
+          snapshot={snapshot}
+          navigationTransition={zoomTransition(detail.source)}
+        />
+      ) : detail?.kind === "stream" && snapshot ? (
+        <TraceStreamDetailView
+          snapshot={snapshot}
+          settings={settings}
+          navigationTransition={zoomTransition(detail.source)}
+          onSelectTrace={(t) => setDetail({ kind: "trace", trace: t, source: `stream-item:${t.id}` })}
+        />
       ) : (
         <Text padding={20}>暂无详情数据</Text>
       ),
@@ -492,6 +507,10 @@ export function DashboardRootView({
             setRoutingSegment(seg)
             setActiveTab(2)
           }}
+          onOpenHealth={() => {
+            hapticSelection()
+            setActiveTab(3)
+          }}
         />
       )
     }
@@ -521,6 +540,8 @@ export function DashboardRootView({
           onChangeSegment={setRoutingSegment}
           onOpenGroupDetail={(group, source) => setDetail({ kind: "group", group, source })}
           onOpenTraceDetail={(trace, source) => setDetail({ kind: "trace", trace, source })}
+          onOpenCandidatePool={(trace, source) => setDetail({ kind: "pool", trace, source })}
+          onOpenTraceStream={(source) => setDetail({ kind: "stream", source })}
           onToggleGatewayPause={toggleGateway}
           onLiftCooldown={(item) =>
             void request(`unrest:${item.key}`, async (client) => {
