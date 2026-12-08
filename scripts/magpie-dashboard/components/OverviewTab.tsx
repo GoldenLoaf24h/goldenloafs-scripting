@@ -1,737 +1,687 @@
 import {
   AreaChart,
+  BarChart,
   Button,
   Capsule,
   Chart,
-  Circle,
-  GeometryReader,
   HStack,
   Image,
+  LazyHStack,
+  LazyVGrid,
   LineCategoryChart,
   LineChart,
+  Picker,
   RoundedRectangle,
   RuleLineForLabelChart,
+  ScrollView,
+  Section,
   Spacer,
   Text,
+  VStack,
   useMemo,
   useState,
-  VStack,
-  ZStack,
+  type CommonViewProps,
 } from "scripting"
 import type {
   DashboardSnapshot,
   MagpieSettings,
+  NormalizedQuotaCard,
+  RoutingSegmentId,
   UsagePeriod,
 } from "../models/types"
 import {
   computeCacheHitRatio,
-  formatBytes,
+  convertUsdAmount,
+  formatClockHHMM,
   formatCount,
   formatDecodeSpeed,
+  formatDisplayCurrency,
   formatLatency,
   formatMoney,
   formatTokensCompact,
   friendlyPeriodLabel,
-  paceDescriptor,
-  relativeTimeText,
   shortModelName,
 } from "../utils/format"
-import { hapticLight, Motion, runWithSpring } from "../utils/motion"
-import { getTheme, providerSymbol, Space, Type } from "../utils/theme"
-import { StatusDot, StatusPill } from "./Badges"
-import { FluidBar } from "./FluidBar"
-import { GlassCard, Hairline } from "./GlassSurface"
-import { SegmentedControl } from "./SegmentedControl"
-import { InlineBanner, QuietEmptyState } from "./States"
+import { hapticSelection, Motion, runWithSpring } from "../utils/motion"
+import {
+  HEATMAP_LEVELS,
+  QUOTA_SCALE,
+  remainingQuotaColor,
+  spendHeroGradient,
+  SystemTint,
+  Type,
+} from "../utils/theme"
+import { ChartDates, InlineBanner, ProgressRing, QuotaProgressBar, StatusDot, StatusPill } from "./Primitives"
+import { ProviderIcon } from "./ProviderIcon"
+import { HeroGlassCard, insetListRowProps, SurfaceCard } from "./Surface"
 
-type ChartMode = "rhythm" | "savings"
+const verticalAxis = { position: "leading", values: { type: "automatic", desiredCount: 3 }, tick: false } as const
+const PLOT_HEIGHT = 78
+const BAR_COL_WIDTH = 56
 
 export function OverviewTab(props: {
   snapshot: DashboardSnapshot
   settings: MagpieSettings
-  busyAction: string | null
+  zoomNamespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
   onChangePeriod: (period: UsagePeriod) => void
-  onToggleGatewayPause: (pause: boolean) => void
-  onOpenControlTab: () => void
-  onOpenTraceTab: () => void
-  onRefresh: () => void
+  onOpenQuotas: () => void
+  onOpenQuotaDetail: (quota: NormalizedQuotaCard, source: string) => void
+  onOpenAnalyticsDetail: (source: string) => void
+  onOpenRouting: (segment: RoutingSegmentId) => void
 }) {
-  const { snapshot, settings } = props
-  const theme = getTheme(settings.palette)
-  const [chartMode, setChartMode] = useState<ChartMode>("rhythm")
-  const [selectedRhythmLabel, setSelectedRhythmLabel] = useState<string | null>(null)
+  const { snapshot, settings, zoomNamespace } = props
+  const { usage, saved, fetchedAt, fxRate } = snapshot
+  const roll = Motion.metricRoll()
+  const fluid = Motion.fluidProgress()
 
-  const usage = snapshot.usage
-  const calls = Number(usage.calls || 0)
-  const errors = Number(usage.errors || 0)
-  const retried = Number(usage.retried || 0)
-  const costUsd = Number(usage.cost || 0)
-  const savedUsd = Math.max(0, Number(snapshot.saved.alone || 0) - Number(snapshot.saved.cost || 0))
-  const savedRatio =
-    snapshot.saved.alone && snapshot.saved.alone > 0
-      ? Math.min(0.99, Math.max(0, savedUsd / snapshot.saved.alone))
-      : 0
+  const realQuotas = useMemo(() => snapshot.quotas.filter((q) => q.hasRealWindows), [snapshot.quotas])
+  const avgRemaining = useMemo(
+    () =>
+      realQuotas.length
+        ? Math.round(realQuotas.reduce((sum, q) => sum + q.worstRemainingPercent, 0) / realQuotas.length)
+        : null,
+    [realQuotas]
+  )
+  const attentionCount = useMemo(
+    () => realQuotas.filter((q) => q.worstRemainingPercent <= 40).length,
+    [realQuotas]
+  )
 
-  const cacheRatio = computeCacheHitRatio(usage.input, usage.cache_read)
-  const avgTtftMs =
-    usage.timed && usage.timed > 0 && usage.ttft_ms ? usage.ttft_ms / usage.timed : 0
-  const pace = paceDescriptor(avgTtftMs)
+  const savedUsd = Math.max(0, (saved.alone || 0) - (saved.cost || 0))
+  const savedPct = saved.alone > 0 && savedUsd > 0 ? Math.round((savedUsd / saved.alone) * 100) : 0
+  const cacheShare = usage.input || usage.cache_read ? computeCacheHitRatio(usage.input, usage.cache_read) : null
+  const avgTtft = usage.timed && usage.timed > 0 ? (usage.ttft_ms || 0) / usage.timed : 0
   const decodeSpeed = formatDecodeSpeed(usage.decode_out, usage.decode_ms)
-  const activeRequests = Number(snapshot.traffic.requests || 0)
 
-  // Downsample series gently so x-axis labels stay airy and never collide
-  const rhythmPoints = useMemo(() => {
-    const raw = Array.isArray(usage.series) ? usage.series : []
-    return raw.map((b, idx) => ({
-      label: b.label || `${idx + 1}`,
-      calls: Number(b.calls || 0),
-      cost: Number(b.cost || 0),
+  const heroSparkline = useMemo(() => {
+    const pts = (usage.series ?? []).slice(-16)
+    return pts.map((b, i) => ({
+      label: b.label || String(i),
+      value: Math.max(0, Number(b.calls) || 0),
     }))
   }, [usage.series])
 
-  const selectedRhythmPoint = useMemo(() => {
-    if (!selectedRhythmLabel) return null
-    return rhythmPoints.find((p) => p.label === selectedRhythmLabel) || null
-  }, [rhythmPoints, selectedRhythmLabel])
-
-  const savingsPoints = useMemo(() => {
-    const days = Array.isArray(snapshot.saved.days) ? snapshot.saved.days : []
-    const marks: Array<{ label: string; value: number; category: string }> = []
-    for (const d of days) {
-      const lbl = (d.day || "").replace(/^\d{4}-/, "")
-      const aloneVal = settings.currency === "CNY" ? Number(d.alone || 0) * snapshot.fxRate : Number(d.alone || 0)
-      const costVal = settings.currency === "CNY" ? Number(d.cost || 0) * snapshot.fxRate : Number(d.cost || 0)
-      marks.push({ label: lbl, value: Number(aloneVal.toFixed(2)), category: "单跑主力" })
-      marks.push({ label: lbl, value: Number(costVal.toFixed(2)), category: "智能路由" })
-    }
-    return marks
-  }, [snapshot.saved.days, settings.currency, snapshot.fxRate])
-
-  // Build balanced 13 columns x 6 rows (78 days) heatmap grid
-  const heatmapGrid = useMemo(() => {
-    const days = snapshot.heatmap.slice(-78)
-    const padded =
-      days.length < 78
-        ? [
-            ...Array.from({ length: 78 - days.length }, (_, i) => ({
-              date: `pad-${i}`,
-              calls: 0,
-              tokens: 0,
-              cost: 0,
-            })),
-            ...days,
-          ]
-        : days
-    const maxCalls = Math.max(1, ...padded.map((d) => Number(d.calls || 0)))
-    const totalCalls78 = padded.reduce((acc, d) => acc + Number(d.calls || 0), 0)
-    const cols: Array<Array<{ key: string; level: 0 | 1 | 2 | 3 | 4 }>> = []
-    for (let c = 0; c < 13; c++) {
-      const col: Array<{ key: string; level: 0 | 1 | 2 | 3 | 4 }> = []
-      for (let r = 0; r < 6; r++) {
-        const item = padded[c * 6 + r]
-        const v = Number(item?.calls || 0)
-        let level: 0 | 1 | 2 | 3 | 4 = 0
-        if (v > 0) {
-          const ratio = v / maxCalls
-          if (ratio >= 0.72) level = 4
-          else if (ratio >= 0.44) level = 3
-          else if (ratio >= 0.18) level = 2
-          else level = 1
-        }
-        col.push({ key: item?.date || `${c}-${r}`, level })
-      }
-      cols.push(col)
-    }
-    return { cols, totalCalls78 }
-  }, [snapshot.heatmap])
-
-  const topModels = useMemo(() => {
-    const list = Array.isArray(usage.models) ? usage.models : []
-    return [...list]
-      .sort((a, b) => Number(b.calls || 0) - Number(a.calls || 0))
-      .slice(0, 4)
-  }, [usage.models])
-  const topModelMaxCalls = Math.max(1, ...topModels.map((m) => Number(m.calls || 0)))
-
-  const pulseColor = snapshot.gatewayPaused
-    ? theme.amber
-    : activeRequests > 0
-    ? theme.sage
-    : theme.accent
-
-  const pulseTitle = snapshot.gatewayPaused
+  const gatewayLabel = snapshot.gatewayPaused
     ? "网关已暂停转发"
-    : activeRequests > 0
-    ? `网关在线 · ${activeRequests} 条请求流动中`
-    : `网关运行平稳 · 已接入 ${snapshot.servedModelsCount || 0} 个模型`
-
-  const paceColor =
-    pace.tone === "sage" ? theme.sage : pace.tone === "amber" ? theme.amber : theme.accent
+    : snapshot.gatewayRunning
+      ? "网关运行中"
+      : "网关状态未知"
+  const gatewayTint = snapshot.gatewayRunning && !snapshot.gatewayPaused ? SystemTint.good : SystemTint.warn
+  const spendText = formatMoney(usage.cost, settings.currency, fxRate)
 
   return (
-    <VStack alignment="leading" spacing={Space.sectionGap} frame={{ maxWidth: "infinity" }}>
-      {/* 1. 安静的网关脉搏状态条 */}
-      <GlassCard paletteId={settings.palette} padding={{ horizontal: 14, vertical: 11 }} radius={18} spacing={0}>
-        <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
-          <StatusDot
-            color={pulseColor}
-            size={8}
-            breathing={!snapshot.gatewayPaused && activeRequests > 0}
-          />
-          <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity" }}>
-            <Text
-              font={Type.subhead}
-              fontWeight="semibold"
-              foregroundStyle={theme.inkPrimary}
-              lineLimit={1}
+    <>
+      <Section>
+        <VStack {...insetListRowProps()}>
+          <HeroGlassCard fill={spendHeroGradient(savedUsd > 0, snapshot.gatewayPaused)} spacing={13}>
+            <HStack alignment="center" spacing={8} frame={{ maxWidth: "infinity" }}>
+              <HStack spacing={6} alignment="center">
+                <StatusDot color={gatewayTint} size={7} />
+                <Text font={Type.caption} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
+                  {gatewayLabel}
+                </Text>
+                {snapshot.traffic.requests > 0 ? (
+                  <Text font={Type.micro} foregroundStyle={SystemTint.accent} monospacedDigit={true} lineLimit={1}>
+                    {`· ${snapshot.traffic.requests} 进行中`}
+                  </Text>
+                ) : null}
+              </HStack>
+              <Spacer />
+              <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                {snapshot.isDemo ? "演示数据" : `更新于 ${formatClockHHMM(fetchedAt)}`}
+              </Text>
+            </HStack>
+
+            <Picker
+              title="统计周期"
+              pickerStyle="segmented"
+              value={settings.period}
+              onChanged={(val: string) => {
+                hapticSelection()
+                runWithSpring(() => props.onChangePeriod(val as UsagePeriod), Motion.heroSpring())
+              }}
             >
-              {pulseTitle}
-            </Text>
-            <Text font={Type.caption} foregroundStyle={theme.inkMuted} lineLimit={1}>
-              {snapshot.isDemo ? "演示数据 · " : ""}
-              {`更新于 ${relativeTimeText(snapshot.fetchedAt)} · 流量 ↑${formatBytes(snapshot.traffic.up)} ↓${formatBytes(snapshot.traffic.down)}`}
-            </Text>
-          </VStack>
-          <Button
-            buttonStyle="plain"
-            disabled={props.busyAction === "gateway-pause"}
-            fixedSize={{ horizontal: true, vertical: false }}
-            layoutPriority={1}
-            action={() => {
-              hapticLight()
-              props.onToggleGatewayPause(!snapshot.gatewayPaused)
-            }}
+              <Text tag="today">今日</Text>
+              <Text tag="7d">近 7 天</Text>
+              <Text tag="30d">近 30 天</Text>
+            </Picker>
+
+            <HStack alignment="bottom" spacing={12} frame={{ maxWidth: "infinity" }}>
+              <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                <Text font={Type.caption} foregroundStyle="secondaryLabel">
+                  {`${friendlyPeriodLabel(snapshot.period)}路由实花`}
+                </Text>
+                <Text
+                  font={Type.hero}
+                  fontWeight="bold"
+                  fontDesign="rounded"
+                  monospacedDigit={true}
+                  foregroundStyle="label"
+                  lineLimit={1}
+                  minScaleFactor={0.72}
+                  contentTransition={roll ? "numericText" : undefined}
+                  animation={roll ? { animation: roll, value: spendText } : undefined}
+                >
+                  {spendText}
+                </Text>
+                {savedUsd > 0 ? (
+                  <StatusPill
+                    label={`已省 ${formatMoney(savedUsd, settings.currency, fxRate)}${savedPct > 0 ? ` · ${savedPct}%` : ""}`}
+                    color={SystemTint.good}
+                    icon="sparkles"
+                  />
+                ) : (
+                  <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                    {`${formatCount(usage.calls)} 次调用`}
+                  </Text>
+                )}
+              </VStack>
+
+              {heroSparkline.length >= 3 ? (
+                <Chart frame={{ width: 112, height: 56 }} chartLegend="hidden" chartXAxis="hidden" chartYAxis="hidden">
+                  <AreaChart
+                    marks={heroSparkline.map((pt) => ({
+                      label: pt.label,
+                      value: pt.value,
+                      interpolationMethod: "monotone",
+                      foregroundStyle: savedUsd > 0 ? "rgba(52,199,89,0.22)" : "rgba(88,86,214,0.22)",
+                    }))}
+                  />
+                  <LineChart
+                    marks={heroSparkline.map((pt) => ({
+                      label: pt.label,
+                      value: pt.value,
+                      interpolationMethod: "monotone",
+                      foregroundStyle: savedUsd > 0 ? SystemTint.good : SystemTint.accent,
+                      lineStyle: { lineWidth: 2, lineCap: "round" },
+                    }))}
+                  />
+                </Chart>
+              ) : null}
+            </HStack>
+
+            {usage.errors > 0 ? (
+              <InlineBanner
+                tone="amber"
+                icon="exclamationmark.triangle.fill"
+                title={`${formatCount(usage.errors)} 次上游请求异常`}
+                message="点击排查路由轨迹与自动兜底详情"
+                actionLabel="查轨迹"
+                onAction={() => props.onOpenRouting("trace")}
+              />
+            ) : null}
+          </HeroGlassCard>
+        </VStack>
+
+        <VStack {...insetListRowProps()} padding={{ top: 10 }}>
+          <LazyVGrid
+            columns={[
+              { size: { type: "flexible", min: 0 }, spacing: 10 },
+              { size: { type: "flexible", min: 0 }, spacing: 10 },
+            ]}
+            spacing={10}
           >
-            <HStack
-              spacing={4.5}
-              alignment="center"
-              padding={{ horizontal: 10, vertical: 6 }}
-              background={
-                <Capsule fill={snapshot.gatewayPaused ? theme.sageSoft : theme.track} />
-              }
-            >
-              <Image
-                systemName={snapshot.gatewayPaused ? "play.fill" : "pause.fill"}
-                font={10}
-                foregroundStyle={snapshot.gatewayPaused ? theme.sage : theme.inkSecondary}
-              />
-              <Text
-                font={Type.caption}
-                fontWeight="semibold"
-                foregroundStyle={snapshot.gatewayPaused ? theme.sage : theme.inkSecondary}
-                lineLimit={1}
-              >
-                {snapshot.gatewayPaused ? "恢复" : "暂停"}
-              </Text>
-            </HStack>
-          </Button>
-        </HStack>
-      </GlassCard>
-
-      {/* 2. 条件式异常提醒（健康时完全隐藏，零视觉噪音） */}
-      {snapshot.gatewayPaused ? (
-        <InlineBanner
-          icon="pause.circle.fill"
-          title="网关处于暂停状态"
-          message="已接入的 Agent 当前不会通过 Magpie 转发请求，随时可一键恢复。"
-          tone="amber"
-          paletteId={settings.palette}
-          actionLabel="立即恢复"
-          onAction={() => props.onToggleGatewayPause(false)}
-        />
-      ) : null}
-
-      {snapshot.cooldowns.length > 0 ? (
-        <InlineBanner
-          icon="snowflake"
-          title={`${snapshot.cooldowns.length} 个通道正在冷却`}
-          message="网关已自动绕过限流通道，如确认额度已恢复可前往管控页提前放行。"
-          tone="amber"
-          paletteId={settings.palette}
-          actionLabel="去处理"
-          onAction={props.onOpenControlTab}
-        />
-      ) : null}
-
-      {errors > 0 || retried > 0 ? (
-        <InlineBanner
-          icon="arrow.triangle.branch"
-          title={
-            retried > 0
-              ? `${friendlyPeriodLabel(settings.period)}自动救场 ${retried} 次`
-              : `${friendlyPeriodLabel(settings.period)}记录到 ${errors} 次异常`
-          }
-          message={
-            errors > 0
-              ? `共 ${formatCount(calls)} 次请求，失败 ${errors} 次，已自动切线 ${retried} 次。`
-              : "上游偶发波动已被路由组自动兜底切线，未中断工作流。"
-          }
-          tone={errors > 5 ? "coral" : "accent"}
-          paletteId={settings.palette}
-          actionLabel="看轨迹"
-          onAction={props.onOpenTraceTab}
-        />
-      ) : null}
-
-      {/* 3. 核心花费与效率主卡 */}
-      <GlassCard paletteId={settings.palette} padding={Space.heroPad} spacing={14}>
-        <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
-          <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-            <Text font={Type.section} fontWeight="semibold" foregroundStyle={theme.inkPrimary} lineLimit={1}>
-              花费与效率
-            </Text>
-            <Text font={Type.caption} foregroundStyle={theme.inkMuted} monospacedDigit={true} lineLimit={1}>
-              {`${friendlyPeriodLabel(settings.period)}共 ${formatCount(calls)} 次请求`}
-            </Text>
-          </VStack>
-          <SegmentedControl<UsagePeriod>
-            size="compact"
-            paletteId={settings.palette}
-            value={settings.period}
-            onChange={props.onChangePeriod}
-            options={[
-              { value: "today", label: "今日" },
-              { value: "7d", label: "7天" },
-              { value: "30d", label: "30天" },
-            ]}
-          />
-        </HStack>
-
-        <HStack alignment="bottom" spacing={12} frame={{ maxWidth: "infinity" }}>
-          <VStack alignment="leading" spacing={3} layoutPriority={1}>
-            <Text
-              font={Type.hero}
-              fontDesign="rounded"
-              fontWeight="bold"
-              foregroundStyle={theme.inkPrimary}
-              monospacedDigit={true}
-              minScaleFactor={0.78}
-              allowsTightening={true}
-              lineLimit={1}
-              contentTransition="numericText"
-              animation={
-                Motion.metricRoll() ? { animation: Motion.metricRoll()!, value: costUsd } : undefined
-              }
-            >
-              {formatMoney(costUsd, settings.currency, snapshot.fxRate)}
-            </Text>
-            <Text font={Type.caption} foregroundStyle={theme.inkSecondary} monospacedDigit={true} lineLimit={1}>
-              {usage.credits && usage.credits > 0
-                ? `另消耗积分 ${usage.credits.toFixed(1)}`
-                : `按汇率 1 USD ≈ ¥${snapshot.fxRate.toFixed(2)} 折算`}
-            </Text>
-          </VStack>
-
-          <Spacer />
-
-          {savedUsd > 0.01 ? (
-            <VStack alignment="trailing" spacing={4}>
-              <StatusPill
-                label={`路由已省 ${formatMoney(savedUsd, settings.currency, snapshot.fxRate)}`}
-                color={theme.sage}
-                background={theme.sageSoft}
-                icon="arrow.down.right"
-                fontSize={Type.caption}
-              />
-              {savedRatio > 0.01 ? (
-                <Text font={Type.caption} foregroundStyle={theme.inkMuted} monospacedDigit={true} lineLimit={1}>
-                  {`较单跑主力省 ${Math.round(savedRatio * 100)}%`}
+            <SurfaceCard padding={13} spacing={8}>
+              <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+                <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel">
+                  缓存效率
                 </Text>
-              ) : null}
-            </VStack>
-          ) : null}
-        </HStack>
+                <Spacer />
+                <Image systemName="bolt.horizontal.circle.fill" font={13} foregroundStyle={SystemTint.accent} />
+              </HStack>
+              <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
+                <ProgressRing
+                  fraction={cacheShare ?? 0}
+                  size={44}
+                  lineWidth={5}
+                  color={SystemTint.accent}
+                >
+                  <Text
+                    font={11.5}
+                    fontWeight="bold"
+                    fontDesign="rounded"
+                    monospacedDigit={true}
+                    contentTransition={roll ? "numericText" : undefined}
+                    animation={roll ? { animation: roll, value: cacheShare ?? 0 } : undefined}
+                  >
+                    {cacheShare === null ? "—" : `${Math.round(cacheShare * 100)}%`}
+                  </Text>
+                </ProgressRing>
+                <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                  <Text font={Type.subhead} fontWeight="semibold" monospacedDigit={true} lineLimit={1}>
+                    {formatTokensCompact(usage.cache_read || 0)}
+                  </Text>
+                  <Text font={10.5} foregroundStyle="secondaryLabel" lineLimit={1}>
+                    命中缓存 Token
+                  </Text>
+                </VStack>
+              </HStack>
+            </SurfaceCard>
 
-        <Hairline paletteId={settings.palette} />
-
-        {/* 三列克制体感读数 */}
-        <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
-          <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-            <HStack spacing={5} alignment="center">
-              <Circle fill={paceColor} frame={{ width: 6, height: 6 }} />
-              <Text font={Type.caption} foregroundStyle={theme.inkMuted} lineLimit={1}>
-                响应体感
-              </Text>
-            </HStack>
-            <Text
-              font={Type.title}
-              fontWeight="semibold"
-              foregroundStyle={theme.inkPrimary}
-              minScaleFactor={0.85}
-              lineLimit={1}
-            >
-              {pace.label}
-            </Text>
-            <Text
-              font={Type.caption}
-              foregroundStyle={theme.inkMuted}
-              monospacedDigit={true}
-              minScaleFactor={0.85}
-              lineLimit={1}
-            >
-              {`首字 ${formatLatency(avgTtftMs)}`}
-            </Text>
-          </VStack>
-
-          <Hairline paletteId={settings.palette} vertical={true} height={38} />
-
-          <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-            <HStack spacing={5} alignment="center">
-              <Circle fill={theme.sage} frame={{ width: 6, height: 6 }} />
-              <Text font={Type.caption} foregroundStyle={theme.inkMuted} lineLimit={1}>
-                缓存省流
-              </Text>
-            </HStack>
-            <Text
-              font={Type.title}
-              fontWeight="semibold"
-              foregroundStyle={theme.inkPrimary}
-              monospacedDigit={true}
-              minScaleFactor={0.85}
-              lineLimit={1}
-              contentTransition="numericText"
-            >
-              {`${Math.round(cacheRatio * 100)}%`}
-            </Text>
-            <Text
-              font={Type.caption}
-              foregroundStyle={theme.inkMuted}
-              monospacedDigit={true}
-              minScaleFactor={0.85}
-              lineLimit={1}
-            >
-              {`命中 ${formatTokensCompact(usage.cache_read || 0)}`}
-            </Text>
-          </VStack>
-
-          <Hairline paletteId={settings.palette} vertical={true} height={38} />
-
-          <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-            <HStack spacing={5} alignment="center">
-              <Circle fill={theme.accent} frame={{ width: 6, height: 6 }} />
-              <Text font={Type.caption} foregroundStyle={theme.inkMuted} lineLimit={1}>
-                生成速度
-              </Text>
-            </HStack>
-            <Text
-              font={Type.title}
-              fontWeight="semibold"
-              foregroundStyle={theme.inkPrimary}
-              monospacedDigit={true}
-              minScaleFactor={0.82}
-              allowsTightening={true}
-              lineLimit={1}
-            >
-              {decodeSpeed}
-            </Text>
-            <Text
-              font={Type.caption}
-              foregroundStyle={theme.inkMuted}
-              monospacedDigit={true}
-              minScaleFactor={0.85}
-              lineLimit={1}
-            >
-              {`输出 ${formatTokensCompact(usage.output || 0)}`}
-            </Text>
-          </VStack>
-        </HStack>
-      </GlassCard>
-
-      {/* 4. 趋势与省钱对比图表卡 */}
-      <GlassCard paletteId={settings.palette} padding={Space.cardPad} spacing={12}>
-        <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
-          <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-            <Text font={Type.section} fontWeight="semibold" foregroundStyle={theme.inkPrimary} lineLimit={1}>
-              {chartMode === "rhythm" ? "请求节奏" : "路由省钱对比"}
-            </Text>
-            <Text font={Type.caption} foregroundStyle={theme.inkMuted} monospacedDigit={true} lineLimit={1}>
-              {chartMode === "rhythm"
-                ? selectedRhythmPoint
-                  ? `${selectedRhythmPoint.label} · ${formatCount(selectedRhythmPoint.calls)} 次请求`
-                  : settings.period === "today"
-                  ? "今日逐小时活跃度 · 可滑动查看"
-                  : `${friendlyPeriodLabel(settings.period)}每日趋势 · 可滑动查看`
-                : "智能路由实花 vs 单跑主力预估"}
-            </Text>
-          </VStack>
-          <SegmentedControl<ChartMode>
-            size="compact"
-            paletteId={settings.palette}
-            value={chartMode}
-            onChange={(m) =>
-              runWithSpring(() => {
-                setSelectedRhythmLabel(null)
-                setChartMode(m)
-              }, Motion.surfaceSpring())
-            }
-            options={[
-              { value: "rhythm", label: "节奏" },
-              { value: "savings", label: "省钱" },
-            ]}
-          />
-        </HStack>
-
-        {chartMode === "rhythm" ? (
-          rhythmPoints.length >= 2 ? (
-            <Chart
-              frame={{ maxWidth: "infinity", height: 156 }}
-              chartLegend="hidden"
-              chartXSelection={{
-                value: selectedRhythmLabel,
-                onChanged: (next: string | number | null) =>
-                  setSelectedRhythmLabel(next == null ? null : String(next)),
-                valueType: "string",
-              }}
-              chartXAxis={{
-                values: { type: "automatic", desiredCount: 4 },
-                gridLine: false,
-                tick: false,
-              }}
-              chartYAxis={{
-                position: "leading",
-                values: { type: "automatic", desiredCount: 3 },
-                gridLine: { stroke: { lineWidth: 0.5, dash: [3, 3] } },
-                tick: false,
-              }}
-            >
-              <AreaChart
-                marks={rhythmPoints.map((p) => ({
-                  label: p.label,
-                  value: p.calls,
-                  interpolationMethod: "catmullRom",
-                  foregroundStyle: theme.accentSoft,
-                }))}
-              />
-              <LineChart
-                marks={rhythmPoints.map((p) => ({
-                  label: p.label,
-                  value: p.calls,
-                  interpolationMethod: "catmullRom",
-                  foregroundStyle: theme.accent,
-                  lineStyle: { lineWidth: 2.2, lineCap: "round" },
-                }))}
-              />
-              {selectedRhythmPoint ? (
-                <RuleLineForLabelChart
-                  marks={[
-                    {
-                      label: selectedRhythmPoint.label,
-                      foregroundStyle: theme.hairline,
-                      annotation: {
-                        position: "top",
-                        overflowResolution: { x: "fit", y: "disabled" },
-                        content: (
-                          <ZStack
-                            padding={{ horizontal: 8, vertical: 4 }}
-                            background={
-                              <RoundedRectangle
-                                cornerRadius={8}
-                                style="continuous"
-                                fill={theme.surfaceElevated}
-                              />
-                            }
-                          >
-                            <Text
-                              font={Type.micro}
-                              fontWeight="semibold"
-                              foregroundStyle={theme.inkPrimary}
-                              monospacedDigit={true}
-                            >
-                              {`${selectedRhythmPoint.label} · ${formatCount(selectedRhythmPoint.calls)} 次`}
-                            </Text>
-                          </ZStack>
-                        ),
-                      },
-                    },
-                  ]}
-                />
-              ) : null}
-            </Chart>
-          ) : (
-            <QuietEmptyState
-              systemImage="chart.xyaxis.line"
-              title="暂无趋势点"
-              message="该时间段还没有足够的请求样本，发起对话后将自动绘制节奏曲线。"
-              paletteId={settings.palette}
-            />
-          )
-        ) : savingsPoints.length >= 2 ? (
-          <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity" }}>
-            <Chart
-              frame={{ maxWidth: "infinity", height: 156 }}
-              chartLegend="hidden"
-              chartXAxis={{
-                values: { type: "automatic", desiredCount: 4 },
-                gridLine: false,
-                tick: false,
-              }}
-              chartYAxis={{
-                position: "leading",
-                values: { type: "automatic", desiredCount: 3 },
-                gridLine: { stroke: { lineWidth: 0.5, dash: [3, 3] } },
-                tick: false,
-              }}
-            >
-              <LineCategoryChart
-                marks={savingsPoints.map((m) => ({
-                  label: m.label,
-                  value: m.value,
-                  category: m.category,
-                  interpolationMethod: "monotone",
-                  foregroundStyle: m.category === "智能路由" ? theme.sage : theme.inkMuted,
-                  lineStyle:
-                    m.category === "智能路由"
-                      ? { lineWidth: 2.4, lineCap: "round" }
-                      : { lineWidth: 1.6, lineCap: "round", dash: [4, 3] },
-                }))}
-              />
-            </Chart>
-            <HStack spacing={12} alignment="center" frame={{ maxWidth: "infinity", alignment: "leading" }}>
-              <HStack spacing={5} alignment="center">
-                <RoundedRectangle cornerRadius={2} fill={theme.sage} frame={{ width: 12, height: 3 }} />
-                <Text font={Type.caption} foregroundStyle={theme.inkSecondary} monospacedDigit={true} lineLimit={1}>
-                  {`路由实花 ${formatMoney(snapshot.saved.cost || 0, settings.currency, snapshot.fxRate)}`}
+            <SurfaceCard padding={13} spacing={8}>
+              <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+                <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel">
+                  响应与吞吐
                 </Text>
+                <Spacer />
+                <Image systemName="gauge.with.dots.needle.67percent" font={13} foregroundStyle={SystemTint.good} />
               </HStack>
-              <HStack spacing={5} alignment="center">
-                <RoundedRectangle cornerRadius={2} fill={theme.inkMuted} frame={{ width: 12, height: 3 }} />
-                <Text font={Type.caption} foregroundStyle={theme.inkMuted} monospacedDigit={true} lineLimit={1}>
-                  {`单跑主力 ${formatMoney(snapshot.saved.alone || 0, settings.currency, snapshot.fxRate)}`}
+              <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                <Text
+                  font={Type.metric}
+                  fontWeight="bold"
+                  fontDesign="rounded"
+                  monospacedDigit={true}
+                  lineLimit={1}
+                  contentTransition={roll ? "numericText" : undefined}
+                  animation={roll ? { animation: roll, value: avgTtft } : undefined}
+                >
+                  {formatLatency(avgTtft)}
                 </Text>
-              </HStack>
-            </HStack>
-          </VStack>
-        ) : (
-          <QuietEmptyState
-            systemImage="leaf"
-            title="暂无省钱对比数据"
-            message="当路由组产生跨模型调度记录后，这里会展示实花与主力单跑的差额曲线。"
-            paletteId={settings.palette}
-          />
-        )}
-      </GlassCard>
+                <Text font={10.5} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+                  {decodeSpeed !== "—" ? `解码 ${decodeSpeed} · ${formatCount(usage.calls)} 次` : `共 ${formatCount(usage.calls)} 次请求`}
+                </Text>
+              </VStack>
+            </SurfaceCard>
+          </LazyVGrid>
+        </VStack>
 
-      {/* 5. 78 天静谧活跃热力图 */}
-      <GlassCard paletteId={settings.palette} padding={Space.cardPad} spacing={12}>
-        <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-          <Text font={Type.section} fontWeight="semibold" foregroundStyle={theme.inkPrimary}>
-            近 78 天活跃印记
-          </Text>
-          <Spacer />
-          <Text font={Type.caption} foregroundStyle={theme.inkMuted} monospacedDigit={true}>
-            {`累计 ${formatCount(heatmapGrid.totalCalls78)} 次`}
-          </Text>
-        </HStack>
-
-        <GeometryReader frame={{ maxWidth: "infinity", height: 126 }}>
-          {(proxy: { size: { width: number; height: number } }) => {
-            const gap = 4
-            const cell = Math.max(12, Math.min(18, Math.floor((proxy.size.width - gap * 12) / 13)))
-            const r = Math.max(3, Math.round(cell * 0.24))
-            return (
-              <HStack spacing={gap} frame={{ maxWidth: "infinity", alignment: "center" }}>
-                {heatmapGrid.cols.map((col, colIdx) => (
-                  <VStack key={`c-${colIdx}`} spacing={gap}>
-                    {col.map((tile) => (
-                      <RoundedRectangle
-                        key={tile.key}
-                        cornerRadius={r}
-                        style="continuous"
-                        fill={theme.heatmapLevels[tile.level]}
-                        frame={{ width: cell, height: cell }}
-                      />
-                    ))}
-                  </VStack>
-                ))}
-              </HStack>
-            )
-          }}
-        </GeometryReader>
-
-        <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-          <Text font={Type.caption} foregroundStyle={theme.inkMuted}>
-            单色阶静谧呈现，越深越活跃
-          </Text>
-          <Spacer />
-          <HStack spacing={4} alignment="center">
-            <Text font={Type.micro} foregroundStyle={theme.inkMuted}>
-              少
-            </Text>
-            {[0, 1, 2, 3, 4].map((lv) => (
-              <RoundedRectangle
-                key={`lv-${lv}`}
-                cornerRadius={2.5}
-                style="continuous"
-                fill={theme.heatmapLevels[lv as 0 | 1 | 2 | 3 | 4]}
-                frame={{ width: 10, height: 10 }}
-              />
-            ))}
-            <Text font={Type.micro} foregroundStyle={theme.inkMuted}>
-              多
-            </Text>
-          </HStack>
-        </HStack>
-      </GlassCard>
-
-      {/* 6. 活跃主力模型一览 */}
-      {topModels.length > 0 ? (
-        <GlassCard paletteId={settings.palette} padding={Space.cardPad} spacing={12}>
-          <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-            <Text font={Type.section} fontWeight="semibold" foregroundStyle={theme.inkPrimary}>
-              主力模型分布
+        <Button buttonStyle="plain" action={() => props.onOpenRouting("control")}>
+          <HStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            <Image systemName="slider.horizontal.3" font={14} foregroundStyle={SystemTint.accent} />
+            <Text font={Type.body} foregroundStyle="label">
+              网关与 Agent 远程管控
             </Text>
             <Spacer />
-            <Text font={Type.caption} foregroundStyle={theme.inkMuted}>
-              {friendlyPeriodLabel(settings.period)}
-            </Text>
+            {snapshot.cooldowns.length > 0 ? (
+              <StatusPill label={`${snapshot.cooldowns.length} 路冷却`} color={SystemTint.warn} />
+            ) : (
+              <Text font={Type.caption} foregroundStyle="secondaryLabel">
+                {`${snapshot.servedModelsCount || snapshot.agents.length} 项在线`}
+              </Text>
+            )}
+            <Image systemName="chevron.right" font={11} foregroundStyle="secondaryLabel" />
           </HStack>
+        </Button>
+      </Section>
 
-          <VStack alignment="leading" spacing={12} frame={{ maxWidth: "infinity" }}>
-            {topModels.map((m, idx) => {
-              const ratio = Number(m.calls || 0) / topModelMaxCalls
-              return (
-                <VStack key={`${m.id}-${idx}`} alignment="leading" spacing={6} frame={{ maxWidth: "infinity" }}>
-                  <HStack alignment="center" spacing={8} frame={{ maxWidth: "infinity" }}>
-                    <Image
-                      systemName={providerSymbol(m.provider || m.id)}
-                      font={13}
-                      foregroundStyle={idx === 0 ? theme.accent : theme.inkSecondary}
-                    />
-                    <Text
-                      font={Type.subhead}
-                      fontWeight="semibold"
-                      foregroundStyle={theme.inkPrimary}
-                      lineLimit={1}
-                    >
-                      {m.name || shortModelName(m.model || m.id)}
-                    </Text>
-                    <Spacer />
-                    <Text
-                      font={Type.caption}
-                      fontWeight="medium"
-                      foregroundStyle={theme.inkSecondary}
-                      monospacedDigit={true}
-                      fixedSize={{ horizontal: true, vertical: false }}
-                      lineLimit={1}
-                    >
-                      {`${formatCount(m.calls)} 次`}
-                      {m.cost && m.cost > 0
-                        ? ` · ${formatMoney(m.cost, settings.currency, snapshot.fxRate)}`
-                        : ""}
-                    </Text>
-                  </HStack>
-                  <FluidBar
-                    fraction={ratio}
-                    color={idx === 0 ? theme.accent : theme.sage}
-                    trackColor={theme.track}
-                    height={6}
-                  />
-                </VStack>
-              )
-            })}
+      {realQuotas.length > 0 ? (
+        <Section
+          header={
+            <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+              <Text>账号额度雷达</Text>
+              <Spacer />
+              <Button buttonStyle="plain" action={props.onOpenQuotas}>
+                <HStack spacing={3} alignment="center">
+                  <Text font={Type.caption} foregroundStyle={SystemTint.accent}>
+                    {avgRemaining !== null ? `均余 ${avgRemaining}%` : "全部额度"}
+                  </Text>
+                  <Image systemName="chevron.right" font={10} foregroundStyle={SystemTint.accent} />
+                </HStack>
+              </Button>
+            </HStack>
+          }
+        >
+          <VStack {...insetListRowProps()}>
+            <SurfaceCard spacing={10} padding={14}>
+              <Text font={Type.caption} foregroundStyle="secondaryLabel">
+                {attentionCount > 0 ? `${attentionCount} 个账号余量 ≤ 40%，轻点柱条缩放查看详情` : `${realQuotas.length} 个账号余量健康，轻点柱条缩放查看详情`}
+              </Text>
+
+              <ScrollView axes="horizontal" scrollIndicator="hidden" frame={{ height: PLOT_HEIGHT + 60 }}>
+                <LazyHStack alignment="bottom" spacing={6}>
+                  {realQuotas.map((quota) => {
+                    const pct = Math.round(quota.primaryWindow.remainingPercent)
+                    const barColor = remainingQuotaColor(pct, quota.isExhausted)
+                    const frac = quota.isExhausted || pct <= 0 ? 0.06 : Math.max(0.10, pct / 100)
+                    const source = `overview-quota:${quota.key}`
+                    return (
+                      <Button
+                        key={quota.key}
+                        buttonStyle="plain"
+                        matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: source } : undefined}
+                        action={() => props.onOpenQuotaDetail(quota, source)}
+                      >
+                        <VStack alignment="center" spacing={5} frame={{ width: BAR_COL_WIDTH }}>
+                          <VStack alignment="center" spacing={3} frame={{ height: PLOT_HEIGHT + 18, alignment: "bottom" }}>
+                            <Spacer minLength={0} />
+                            <Text
+                              font={10.5}
+                              fontWeight="semibold"
+                              fontDesign="rounded"
+                              monospacedDigit={true}
+                              foregroundStyle={pct <= 15 || quota.isExhausted ? barColor : "label"}
+                              lineLimit={1}
+                              contentTransition={roll ? "numericText" : undefined}
+                              animation={roll ? { animation: roll, value: pct } : undefined}
+                            >
+                              {`${pct}%`}
+                            </Text>
+                            <RoundedRectangle
+                              cornerRadius={6}
+                              style="continuous"
+                              fill={barColor}
+                              frame={{ width: 26, height: PLOT_HEIGHT }}
+                              scaleEffect={{ x: 1, y: frac, anchor: "bottom" }}
+                              animation={fluid ? { animation: fluid, value: frac } : undefined}
+                            />
+                          </VStack>
+                          <ProviderIcon id={quota.provider} icon={quota.icon} name={quota.name} size={26} />
+                          <Text font={10} foregroundStyle="secondaryLabel" lineLimit={1}>
+                            {quota.name}
+                          </Text>
+                        </VStack>
+                      </Button>
+                    )
+                  })}
+                </LazyHStack>
+              </ScrollView>
+
+              <HStack spacing={6} alignment="center" frame={{ maxWidth: "infinity" }}>
+                <Capsule fill="systemGray" frame={{ width: 8, height: 4 }} />
+                <Text font={10} foregroundStyle="secondaryLabel">耗尽</Text>
+                <Spacer />
+                <Text font={10} foregroundStyle="secondaryLabel">告急</Text>
+                <Capsule fill={{ colors: QUOTA_SCALE, startPoint: "leading", endPoint: "trailing" }} frame={{ width: 52, height: 4 }} />
+                <Text font={10} foregroundStyle="secondaryLabel">充裕</Text>
+              </HStack>
+            </SurfaceCard>
           </VStack>
-        </GlassCard>
+        </Section>
       ) : null}
-    </VStack>
+
+      <Section
+        header={
+          <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+            <Text>趋势与模型分析</Text>
+            <Spacer />
+            <Button
+              buttonStyle="plain"
+              matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: "overview-analytics-entry" } : undefined}
+              action={() => props.onOpenAnalyticsDetail("overview-analytics-entry")}
+            >
+              <HStack spacing={3} alignment="center">
+                <Text font={Type.caption} foregroundStyle={SystemTint.accent}>
+                  深度战报
+                </Text>
+                <Image systemName="chevron.right" font={10} foregroundStyle={SystemTint.accent} />
+              </HStack>
+            </Button>
+          </HStack>
+        }
+      >
+        <VStack {...insetListRowProps()}>
+          <UsageTrendCard snapshot={snapshot} settings={settings} />
+        </VStack>
+      </Section>
+
+      {usage.models?.length ? (
+        <Section header={<Text>主力模型占比</Text>}>
+          <VStack {...insetListRowProps()}>
+            <TopModelsCard
+              snapshot={snapshot}
+              settings={settings}
+              zoomNamespace={zoomNamespace}
+              onOpenDetail={() => props.onOpenAnalyticsDetail("overview-models-entry")}
+            />
+          </VStack>
+        </Section>
+      ) : null}
+
+      {snapshot.heatmap.length > 0 ? (
+        <Section header={<Text>历史活跃度</Text>}>
+          <VStack {...insetListRowProps()}>
+            <CompactHeatmapCard days={snapshot.heatmap} />
+          </VStack>
+        </Section>
+      ) : null}
+    </>
+  )
+}
+
+function UsageTrendCard({ snapshot, settings }: { snapshot: DashboardSnapshot; settings: MagpieSettings }) {
+  const [mode, setMode] = useState<"calls" | "cost">("calls")
+  const [cursor, setCursor] = useState<{ chart: string; label: string } | null>(null)
+  const chartKey = `${mode}:${snapshot.period}`
+  const selection = cursor?.chart === chartKey ? cursor.label : null
+
+  const calls = useMemo(
+    () =>
+      (snapshot.usage.series ?? []).slice(-96).map((item, idx) => ({
+        label: item.label || String(idx + 1),
+        value: Math.max(0, Number(item.calls) || 0),
+        cornerRadius: 3,
+        foregroundStyle: SystemTint.accent,
+      })),
+    [snapshot.usage.series]
+  )
+
+  const costs = useMemo(
+    () =>
+      (snapshot.saved.days ?? []).slice(-31).flatMap(({ day, cost, alone }) => [
+        {
+          label: day.slice(5),
+          category: "路由实花",
+          value: convertUsdAmount(cost, settings.currency, snapshot.fxRate),
+          foregroundStyle: SystemTint.accent,
+          interpolationMethod: "monotone" as const,
+          lineStyle: { lineWidth: 2.5 },
+        },
+        {
+          label: day.slice(5),
+          category: "单跑估算",
+          value: convertUsdAmount(alone, settings.currency, snapshot.fxRate),
+          foregroundStyle: "systemGray" as const,
+          interpolationMethod: "monotone" as const,
+          lineStyle: { lineWidth: 1.5, dash: [4, 3] },
+        },
+      ]),
+    [snapshot.saved.days, settings.currency, snapshot.fxRate]
+  )
+
+  const selectedCall = selection && mode === "calls" ? calls.find((p) => p.label === selection) : undefined
+  const selectedCost = selection && mode === "cost" ? costs.find((p) => p.label === selection && p.category === "路由实花") : undefined
+  const selectedAlone = selectedCost ? costs.find((p) => p.label === selectedCost.label && p.category === "单跑估算") : undefined
+
+  const chartSelection = {
+    value: selection,
+    valueType: "string" as const,
+    onChanged: (next: string | number | null) =>
+      setCursor((prev) => {
+        if (next == null) return prev?.chart === chartKey ? null : prev
+        const label = String(next)
+        return prev?.chart === chartKey && prev.label === label ? prev : { chart: chartKey, label }
+      }),
+  }
+
+  const hasChart = mode === "calls" ? calls.length >= 2 : costs.length >= 4
+
+  return (
+    <SurfaceCard spacing={10}>
+      <Picker
+        title="图表模式"
+        pickerStyle="segmented"
+        value={mode}
+        onChanged={(next: string) => {
+          hapticSelection()
+          runWithSpring(() => {
+            setCursor(null)
+            setMode(next as "calls" | "cost")
+          }, Motion.heroSpring())
+        }}
+      >
+        <Text tag="calls">请求趋势</Text>
+        <Text tag="cost">实花 vs 单跑</Text>
+      </Picker>
+
+      <Text font={Type.caption} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1} minScaleFactor={0.78}>
+        {mode === "calls"
+          ? selectedCall
+            ? `${selectedCall.label} · ${formatCount(selectedCall.value)} 次请求`
+            : "横向拖动图表查看各时段请求量"
+          : selectedCost && selectedAlone
+            ? `${selectedCost.label} · 实花 ${formatDisplayCurrency(selectedCost.value, settings.currency)} · 单跑 ${formatDisplayCurrency(selectedAlone.value, settings.currency)}`
+            : "实线：路由实花（靛蓝） · 虚线：单跑估算（灰）"}
+      </Text>
+
+      {hasChart ? (
+        mode === "calls" ? (
+          <Chart frame={{ height: 152 }} chartLegend="hidden" chartXAxis="hidden" chartYAxis={verticalAxis} chartXSelection={chartSelection}>
+            <BarChart marks={calls} />
+            {selectedCall ? <RuleLineForLabelChart marks={[{ label: selectedCall.label, foregroundStyle: SystemTint.hairline }]} /> : null}
+          </Chart>
+        ) : (
+          <Chart frame={{ height: 152 }} chartLegend="hidden" chartXAxis="hidden" chartYAxis={verticalAxis} chartXSelection={chartSelection}>
+            <LineCategoryChart marks={costs} />
+            {selectedCost ? <RuleLineForLabelChart marks={[{ label: selectedCost.label, foregroundStyle: SystemTint.hairline }]} /> : null}
+          </Chart>
+        )
+      ) : (
+        <Text font={Type.subhead} foregroundStyle="secondaryLabel" frame={{ maxWidth: "infinity", height: 120 }}>
+          {snapshot.detailsPending ? "正在同步趋势数据..." : "当前时段样本不足"}
+        </Text>
+      )}
+
+      {hasChart ? <ChartDates labels={(mode === "calls" ? calls : costs).map((p) => p.label)} /> : null}
+    </SurfaceCard>
+  )
+}
+
+function TopModelsCard(props: {
+  snapshot: DashboardSnapshot
+  settings: MagpieSettings
+  zoomNamespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
+  onOpenDetail: () => void
+}) {
+  const { snapshot, settings, zoomNamespace } = props
+  const [metric, setMetric] = useState<"calls" | "cost">("calls")
+  const total = metric === "calls" ? snapshot.usage.calls : snapshot.usage.cost
+
+  const rows = useMemo(
+    () =>
+      (snapshot.usage.models ?? [])
+        .filter((m) => typeof m.id === "string" && Number.isFinite(m[metric]) && (m[metric] ?? 0) > 0)
+        .map((m) => ({ model: m, value: m[metric] ?? 0 }))
+        .sort((a, b) => b.value - a.value)
+        .slice(0, 4),
+    [snapshot.usage.models, metric]
+  )
+
+  return (
+    <SurfaceCard spacing={12}>
+      <Picker
+        title="排序维度"
+        pickerStyle="segmented"
+        value={metric}
+        onChanged={(next: string) => {
+          hapticSelection()
+          runWithSpring(() => setMetric(next as "calls" | "cost"), Motion.disclosure())
+        }}
+      >
+        <Text tag="calls">按请求量</Text>
+        <Text tag="cost">按费用</Text>
+      </Picker>
+
+      {total > 0 && rows.length > 0 ? (
+        <VStack spacing={11} frame={{ maxWidth: "infinity" }}>
+          {rows.map(({ model, value }, idx) => {
+            const share = Math.min(1, value / total)
+            const name = model.name || shortModelName(model.model || model.id)
+            const valueText =
+              metric === "calls"
+                ? `${formatCount(value)} 次`
+                : formatMoney(value, settings.currency, snapshot.fxRate)
+            return (
+              <VStack key={`${model.provider ?? ""}:${model.id}:${idx}`} spacing={5} frame={{ maxWidth: "infinity" }}>
+                <HStack spacing={8} alignment="center">
+                  <ProviderIcon id={model.provider} icon={snapshot.iconMap[model.provider ?? ""]} name={name} size={24} />
+                  <Text font={Type.subhead} fontWeight="medium" foregroundStyle="label" lineLimit={1}>
+                    {name}
+                  </Text>
+                  <Spacer />
+                  <Text font={Type.caption} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+                    {`${valueText} · ${Math.round(share * 100)}%`}
+                  </Text>
+                </HStack>
+                <QuotaProgressBar fraction={share} tint={SystemTint.accent} />
+              </VStack>
+            )
+          })}
+
+          <Button
+            buttonStyle="plain"
+            matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: "overview-models-entry" } : undefined}
+            action={props.onOpenDetail}
+          >
+            <HStack alignment="center" padding={{ top: 4 }} frame={{ maxWidth: "infinity" }}>
+              <Text font={Type.caption} fontWeight="medium" foregroundStyle={SystemTint.accent}>
+                查看完整模型与路由省钱战报
+              </Text>
+              <Spacer />
+              <Image systemName="chevron.right" font={10} foregroundStyle={SystemTint.accent} />
+            </HStack>
+          </Button>
+        </VStack>
+      ) : (
+        <Text font={Type.caption} foregroundStyle="secondaryLabel">
+          暂无模型分布数据
+        </Text>
+      )}
+    </SurfaceCard>
+  )
+}
+
+function CompactHeatmapCard({ days }: { days: DashboardSnapshot["heatmap"] }) {
+  const { grid, activeDays, peakCalls, totalCalls } = useMemo(() => {
+    const recent = days.slice(-78)
+    let peak = 0
+    let active = 0
+    let total = 0
+    for (const d of recent) {
+      const c = Math.max(0, Number(d?.calls) || 0)
+      if (c > 0) active++
+      if (c > peak) peak = c
+      total += c
+    }
+    const safePeak = Math.max(1, peak)
+    const pad = 78 - recent.length
+    const rows = Array.from({ length: 6 }, (_, r) =>
+      Array.from({ length: 13 }, (_, c) => {
+        const item = recent[c * 6 + r - pad]
+        const val = Math.max(0, Number(item?.calls) || 0)
+        return val ? Math.min(4, Math.ceil(4 * Math.sqrt(val / safePeak))) : 0
+      })
+    )
+    return { grid: rows, activeDays: active, peakCalls: peak, totalCalls: total }
+  }, [days])
+
+  return (
+    <SurfaceCard spacing={8}>
+      <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+        <Text font={Type.caption} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+          {`近 ${Math.min(78, days.length)} 天活跃 ${activeDays} 天 · 累计 ${formatCount(totalCalls)} 次`}
+        </Text>
+        <Spacer />
+        <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+          {`峰值 ${formatCount(peakCalls)}`}
+        </Text>
+      </HStack>
+
+      <VStack spacing={4} frame={{ maxWidth: "infinity" }}>
+        {grid.map((row, rIdx) => (
+          <HStack key={rIdx} spacing={4} frame={{ maxWidth: "infinity" }}>
+            {row.map((level, cIdx) => (
+              <RoundedRectangle
+                key={cIdx}
+                cornerRadius={3}
+                style="continuous"
+                fill={HEATMAP_LEVELS[level]}
+                frame={{ maxWidth: "infinity", height: 13 }}
+              />
+            ))}
+          </HStack>
+        ))}
+      </VStack>
+    </SurfaceCard>
   )
 }

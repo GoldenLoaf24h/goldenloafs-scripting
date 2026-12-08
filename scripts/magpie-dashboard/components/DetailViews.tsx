@@ -1,0 +1,314 @@
+import {
+  BarChart,
+  Chart,
+  HStack,
+  List,
+  Section,
+  Spacer,
+  Text,
+  VStack,
+  useMemo,
+  type CommonViewProps,
+} from "scripting"
+import type {
+  DashboardSnapshot,
+  MagpieGroupEntry,
+  MagpieMcpServer,
+  MagpieSettings,
+} from "../models/types"
+import {
+  formatBytes,
+  formatCount,
+  formatDecodeSpeed,
+  formatLatency,
+  formatMoney,
+  formatTokensCompact,
+  friendlyPeriodLabel,
+  friendlyRoutingMode,
+  relativeTimeText,
+  shortModelName,
+} from "../utils/format"
+import { spendHeroGradient, SystemTint, Type } from "../utils/theme"
+import { QuietEmptyState, QuotaProgressBar, StatTile, StatusDot, StatusPill } from "./Primitives"
+import { ProviderIcon } from "./ProviderIcon"
+import { HeroGlassCard, insetListRowProps } from "./Surface"
+
+export function AnalyticsDetailView(props: {
+  snapshot: DashboardSnapshot
+  settings: MagpieSettings
+  navigationTransition?: CommonViewProps["navigationTransition"]
+}) {
+  const { snapshot, settings } = props
+  const { usage, saved, fxRate } = snapshot
+  const savedUsd = Math.max(0, (saved.alone || 0) - (saved.cost || 0))
+  const savedPct = saved.alone > 0 && savedUsd > 0 ? Math.round((savedUsd / saved.alone) * 100) : 0
+
+  const models = useMemo(
+    () =>
+      [...(usage.models ?? [])]
+        .filter((m) => m && typeof m.id === "string" && (m.calls > 0 || (m.cost ?? 0) > 0))
+        .sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.calls - a.calls),
+    [usage.models]
+  )
+
+  const totalModelCalls = Math.max(1, models.reduce((s, m) => s + (m.calls || 0), 0))
+  const groupSavings = useMemo(
+    () =>
+      (saved.groups ?? [])
+        .filter((g) => g && g.alone > g.cost)
+        .sort((a, b) => b.alone - b.cost - (a.alone - a.cost)),
+    [saved.groups]
+  )
+
+  return (
+    <List
+      listStyle="insetGroup"
+      navigationTitle={`${friendlyPeriodLabel(snapshot.period)}深度战报`}
+      navigationBarTitleDisplayMode="inline"
+      navigationTransition={props.navigationTransition}
+    >
+      <Section>
+        <VStack {...insetListRowProps()}>
+          <HeroGlassCard fill={spendHeroGradient(savedUsd > 0, false)} spacing={10}>
+            <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+              <Text font={Type.caption} foregroundStyle="secondaryLabel">
+                路由省钱战报
+              </Text>
+              <Spacer />
+              {savedPct > 0 ? <StatusPill label={`节省 ${savedPct}%`} color={SystemTint.good} icon="sparkles" /> : null}
+            </HStack>
+            <Text font={Type.hero} fontWeight="bold" fontDesign="rounded" monospacedDigit={true}>
+              {formatMoney(savedUsd, settings.currency, fxRate)}
+            </Text>
+            <Text font={Type.caption} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+              {`路由实花 ${formatMoney(saved.cost || 0, settings.currency, fxRate)} · 单跑估算 ${formatMoney(saved.alone || 0, settings.currency, fxRate)}`}
+            </Text>
+          </HeroGlassCard>
+        </VStack>
+      </Section>
+
+      <Section header={<Text>Token 与吞吐明细</Text>}>
+        <HStack spacing={8} {...insetListRowProps()}>
+          <StatTile label="输入 Token" value={formatTokensCompact(usage.input || 0)} detail={`缓存 ${formatTokensCompact(usage.cache_read || 0)}`} color={SystemTint.accent} />
+          <StatTile label="输出 Token" value={formatTokensCompact(usage.output || 0)} detail={`思考 ${formatTokensCompact(usage.reasoning || 0)}`} color={SystemTint.good} />
+        </HStack>
+        <HStack spacing={8} {...insetListRowProps()} padding={{ top: 8 }}>
+          <StatTile label="解码速率" value={formatDecodeSpeed(usage.decode_out, usage.decode_ms)} detail={`首字 ${formatLatency(usage.timed ? (usage.ttft_ms || 0) / usage.timed : 0)}`} color={SystemTint.info} />
+          <StatTile label="上下行流量" value={formatBytes((usage.up_bytes || 0) + (usage.down_bytes || 0))} detail={`重试 ${usage.retried || 0} 次`} color={SystemTint.warn} />
+        </HStack>
+      </Section>
+
+      {groupSavings.length > 0 ? (
+        <Section header={<Text>各路由组省钱贡献</Text>}>
+          {groupSavings.map((g) => {
+            const diff = Math.max(0, g.alone - g.cost)
+            const ratio = g.alone > 0 ? diff / g.alone : 0
+            return (
+              <VStack key={g.id} alignment="leading" spacing={6} padding={{ vertical: 2 }}>
+                <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+                  <Text font={Type.subhead} fontWeight="semibold" lineLimit={1}>
+                    {g.name}
+                  </Text>
+                  <Spacer />
+                  <Text font={Type.subhead} fontWeight="semibold" foregroundStyle={SystemTint.good} monospacedDigit={true}>
+                    {`省 ${formatMoney(diff, settings.currency, fxRate)}`}
+                  </Text>
+                </HStack>
+                <QuotaProgressBar fraction={ratio} tint={SystemTint.good} />
+                <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                  {`${formatCount(g.calls)} 次 · 实花 ${formatMoney(g.cost, settings.currency, fxRate)} / 单跑 ${formatMoney(g.alone, settings.currency, fxRate)}`}
+                </Text>
+              </VStack>
+            )
+          })}
+        </Section>
+      ) : null}
+
+      <Section header={<Text>{`全部模型排行 (${models.length})`}</Text>}>
+        {models.length > 0 ? (
+          models.map((m, idx) => {
+            const name = m.name || shortModelName(m.model || m.id)
+            const share = Math.min(1, (m.calls || 0) / totalModelCalls)
+            const ttft = m.timed && m.timed > 0 ? (m.ttft_ms || 0) / m.timed : 0
+            return (
+              <VStack key={`${m.id}:${idx}`} alignment="leading" spacing={5} padding={{ vertical: 3 }}>
+                <HStack spacing={9} alignment="center" frame={{ maxWidth: "infinity" }}>
+                  <ProviderIcon id={m.provider} icon={snapshot.iconMap[m.provider ?? ""]} name={name} size={26} />
+                  <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                    <Text font={Type.subhead} fontWeight="semibold" lineLimit={1}>
+                      {name}
+                    </Text>
+                    <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+                      {`${formatCount(m.calls)} 次${ttft > 0 ? ` · 首字 ${formatLatency(ttft)}` : ""}${m.errors ? ` · ${m.errors} 错` : ""}`}
+                    </Text>
+                  </VStack>
+                  <Text font={Type.subhead} fontWeight="semibold" fontDesign="rounded" monospacedDigit={true}>
+                    {formatMoney(m.cost || 0, settings.currency, fxRate)}
+                  </Text>
+                </HStack>
+                <QuotaProgressBar fraction={share} tint={SystemTint.accent} />
+              </VStack>
+            )
+          })
+        ) : (
+          <QuietEmptyState systemImage="chart.bar" title="暂无模型明细" message="当前统计周期内暂无模型调用记录。" />
+        )}
+      </Section>
+    </List>
+  )
+}
+
+export function RoutingGroupDetailView(props: {
+  group: MagpieGroupEntry
+  iconMap: Record<string, string>
+  navigationTransition?: CommonViewProps["navigationTransition"]
+}) {
+  const { group, iconMap } = props
+  const members = group.memberInfo && group.memberInfo.length > 0
+    ? group.memberInfo
+    : (group.members ?? []).map((id) => ({ id, ready: true, provider: id.split("/")[0], name: shortModelName(id), model: id }))
+  const readyCount = members.filter((m) => m.ready !== false).length
+
+  return (
+    <List
+      listStyle="insetGroup"
+      navigationTitle={group.name}
+      navigationBarTitleDisplayMode="inline"
+      navigationTransition={props.navigationTransition}
+    >
+      <Section header={<Text>策略概况</Text>}>
+        <HStack>
+          <Text font={Type.subhead} foregroundStyle="secondaryLabel">调度模式</Text>
+          <Spacer />
+          <Text font={Type.subhead} fontWeight="semibold">{friendlyRoutingMode(group.routing)}</Text>
+        </HStack>
+        <HStack>
+          <Text font={Type.subhead} foregroundStyle="secondaryLabel">就绪状态</Text>
+          <Spacer />
+          <StatusPill
+            label={`${readyCount}/${members.length} 路就绪`}
+            color={readyCount > 0 ? SystemTint.good : SystemTint.warn}
+          />
+        </HStack>
+        {group.effort ? (
+          <HStack>
+            <Text font={Type.subhead} foregroundStyle="secondaryLabel">推理强度</Text>
+            <Spacer />
+            <Text font={Type.subhead} fontWeight="medium">{group.effort}</Text>
+          </HStack>
+        ) : null}
+        {group.rules && group.rules.length > 0 ? (
+          <HStack>
+            <Text font={Type.subhead} foregroundStyle="secondaryLabel">意图分流规则</Text>
+            <Spacer />
+            <Text font={Type.subhead} monospacedDigit={true}>{`${group.rules.length} 条`}</Text>
+          </HStack>
+        ) : null}
+      </Section>
+
+      <Section header={<Text>{`成员顺位列表 (${members.length})`}</Text>}>
+        {members.map((m, idx) => (
+          <HStack key={`${m.id}:${idx}`} spacing={10} alignment="center">
+            <Text
+              font={Type.caption}
+              fontWeight="bold"
+              fontDesign="rounded"
+              foregroundStyle="secondaryLabel"
+              monospacedDigit={true}
+              frame={{ width: 20, alignment: "center" }}
+            >
+              {`${idx + 1}`}
+            </Text>
+            <ProviderIcon id={m.provider} icon={iconMap[m.provider ?? ""]} name={m.name || m.id} size={28} />
+            <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+              <Text font={Type.subhead} fontWeight="semibold" lineLimit={1}>
+                {m.name || shortModelName(m.model || m.id)}
+              </Text>
+              <Text font={Type.micro} foregroundStyle="secondaryLabel" lineLimit={1}>
+                {m.id}
+              </Text>
+            </VStack>
+            <StatusDot color={m.ready === false ? SystemTint.warn : SystemTint.good} size={7} />
+          </HStack>
+        ))}
+      </Section>
+    </List>
+  )
+}
+
+export function McpServerDetailView(props: {
+  server: MagpieMcpServer
+  navigationTransition?: CommonViewProps["navigationTransition"]
+}) {
+  const { server } = props
+  const okRate = server.calls > 0 ? Math.max(0, (server.calls - server.failed) / server.calls) : 1
+  const tools = useMemo(() => [...(server.tools ?? [])].sort((a, b) => b.calls - a.calls), [server.tools])
+
+  return (
+    <List
+      listStyle="insetGroup"
+      navigationTitle={server.name}
+      navigationBarTitleDisplayMode="inline"
+      navigationTransition={props.navigationTransition}
+    >
+      <Section header={<Text>服务性能</Text>}>
+        <HStack spacing={8} {...insetListRowProps()}>
+          <StatTile label="总调用" value={formatCount(server.calls)} detail={`失败 ${server.failed}`} color={SystemTint.accent} />
+          <StatTile label="成功率" value={`${Math.round(okRate * 100)}%`} detail={server.last ? `活跃于 ${relativeTimeText(server.last)}` : undefined} color={okRate >= 0.95 ? SystemTint.good : SystemTint.warn} />
+        </HStack>
+        <HStack spacing={8} {...insetListRowProps()} padding={{ top: 8 }}>
+          <StatTile label="P50 延迟" value={formatLatency(server.p50 || 0)} color={SystemTint.good} />
+          <StatTile label="P95 延迟" value={formatLatency(server.p95 || 0)} color={SystemTint.warn} />
+        </HStack>
+      </Section>
+
+      {tools.length >= 2 ? (
+        <Section header={<Text>工具调用分布图</Text>}>
+          <Chart frame={{ height: 140 }} chartLegend="hidden" chartXAxis="hidden">
+            <BarChart
+              marks={tools.slice(0, 8).map((t) => ({
+                label: t.name,
+                value: t.calls,
+                cornerRadius: 4,
+                foregroundStyle: t.failed > 0 ? SystemTint.warn : SystemTint.accent,
+              }))}
+            />
+          </Chart>
+        </Section>
+      ) : null}
+
+      <Section header={<Text>{`工具列表 (${tools.length})`}</Text>}>
+        {tools.length > 0 ? (
+          tools.map((tool) => {
+            const rate = tool.calls > 0 ? (tool.calls - tool.failed) / tool.calls : 1
+            return (
+              <VStack key={tool.name} alignment="leading" spacing={5} padding={{ vertical: 3 }}>
+                <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+                  <Text font={Type.subhead} fontWeight="semibold" lineLimit={1}>
+                    {tool.name}
+                  </Text>
+                  <Spacer />
+                  <Text
+                    font={Type.caption}
+                    foregroundStyle={tool.failed > 0 ? SystemTint.warn : "secondaryLabel"}
+                    monospacedDigit={true}
+                  >
+                    {`${formatCount(tool.calls)} 次${tool.failed > 0 ? ` · ${tool.failed} 错` : ""}`}
+                  </Text>
+                </HStack>
+                <QuotaProgressBar fraction={rate} tint={rate >= 0.95 ? SystemTint.good : SystemTint.warn} />
+                {tool.last_error ? (
+                  <Text font={Type.micro} foregroundStyle={SystemTint.danger} lineLimit={2}>
+                    {`最近错误：${tool.last_error}`}
+                  </Text>
+                ) : null}
+              </VStack>
+            )
+          })
+        ) : (
+          <QuietEmptyState systemImage="wrench" title="暂无工具明细" message="该 MCP 服务尚未记录具体工具调用。" />
+        )}
+      </Section>
+    </List>
+  )
+}
