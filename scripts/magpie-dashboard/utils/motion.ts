@@ -1,91 +1,94 @@
-/**
- * 高级非线性物理动效曲线库
- * 遵循「克制、有物理质感、绝不喧宾夺主」原则：
- * - surfaceSpring: 有重量感的阻尼弹簧，适合液态玻璃切换与卡片展开
- * - fluidProgress: 平滑液体充盈曲线，适合环形液位、进度条与图表更新
- * - tactileTap: 干脆克制的微回弹，适合胶囊筛选与开关切换
- * - metricRoll: 丝滑数字滚动节奏，配合 contentTransition="numericText"
- */
+import { Transition as ScriptingTransition, withAnimation } from "scripting"
 
-function safeAnim(factory: () => Animation): Animation | undefined {
+let reducedMotion = false
+const curveCache = new Map<string, Animation>()
+const transitionCache = new Map<string, ReturnType<typeof ScriptingTransition.opacity>>()
+
+export function setReducedMotion(value: boolean): void {
+  reducedMotion = value
+}
+
+export function isReducedMotion(): boolean {
+  return reducedMotion
+}
+
+function getCurve(key: string, factory: () => Animation): Animation | undefined {
   try {
-    if (typeof Animation === "undefined") return undefined
-    return factory()
+    if (reducedMotion || typeof Animation === "undefined") return undefined
+    let anim = curveCache.get(key)
+    if (!anim) {
+      anim = factory()
+      curveCache.set(key, anim)
+    }
+    return anim
   } catch {
     return undefined
   }
 }
 
+function symmetricTransition(x: number, y: number) {
+  if (reducedMotion) return undefined
+  const key = `${x}:${y}`
+  const existing = transitionCache.get(key)
+  if (existing) return existing
+  const native =
+    (globalThis as typeof globalThis & { Transition?: typeof ScriptingTransition }).Transition ??
+    ScriptingTransition
+  if (typeof native?.offset !== "function") return undefined
+  const t = native.offset({ x, y }).combined(native.opacity())
+  transitionCache.set(key, t)
+  return t
+}
+
 export const Motion = {
-  surfaceSpring(): Animation | undefined {
-    return safeAnim(() =>
-      Animation.interpolatingSpring({
-        mass: 1.0,
-        stiffness: 250,
-        damping: 27,
-      })
+  heroSpring(): Animation | undefined {
+    return getCurve("hero", () =>
+      Animation.spring({ response: 0.42, dampingFraction: 0.82, blendDuration: 0.12 })
     )
   },
 
   fluidProgress(): Animation | undefined {
-    return safeAnim(() =>
-      Animation.spring({
-        response: 0.56,
-        dampingFraction: 0.86,
-        blendDuration: 0.14,
-      })
+    return getCurve("progress", () =>
+      Animation.spring({ response: 0.50, dampingFraction: 0.84, blendDuration: 0.10 })
     )
   },
 
-  tactileTap(): Animation | undefined {
-    return safeAnim(() =>
-      Animation.snappy({
-        duration: 0.28,
-        extraBounce: 0.04,
-      })
+  disclosure(): Animation | undefined {
+    return getCurve("disclosure", () =>
+      Animation.spring({ response: 0.34, dampingFraction: 0.80, blendDuration: 0.08 })
+    )
+  },
+
+  tactile(): Animation | undefined {
+    return getCurve("tactile", () =>
+      Animation.spring({ response: 0.28, dampingFraction: 0.78, blendDuration: 0.06 })
     )
   },
 
   metricRoll(): Animation | undefined {
-    return safeAnim(() =>
-      Animation.smooth({
-        duration: 0.42,
-      })
-    )
+    return getCurve("metric", () => Animation.smooth({ duration: 0.34 }))
   },
 
-  cardReveal(index: number): Animation | undefined {
-    const delaySec = Math.min(Math.max(0, index) * 0.045, 0.28)
-    return safeAnim(() =>
-      Animation.spring({
-        response: 0.5,
-        dampingFraction: 0.88,
-      }).delay(delaySec)
-    )
+  disclosureTransition() {
+    return symmetricTransition(0, -6)
   },
 
-  quietPulse(): Animation | undefined {
-    return safeAnim(() =>
-      Animation.smooth({ duration: 1.35 }).repeatForever(true)
-    )
+  bannerTransition() {
+    return symmetricTransition(0, -10)
+  },
+
+  panelTransition(dx: number) {
+    return symmetricTransition(dx, 0)
   },
 }
 
 export function runWithSpring(update: () => void, anim?: Animation): void {
-  try {
-    if (typeof withAnimation === "function") {
-      const curve = anim ?? Motion.surfaceSpring()
-      if (curve) {
-        withAnimation(curve, update)
-        return
-      }
-      withAnimation(update)
-      return
-    }
-  } catch {
-    // fall through
+  const active = anim ?? Motion.heroSpring()
+  if (active && !reducedMotion && typeof withAnimation === "function") {
+    withAnimation(active, update)
+  } else {
+    update()
   }
-  update()
 }
 
 export function hapticLight(): void {

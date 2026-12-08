@@ -1,18 +1,16 @@
-export type PaletteId = "ceramicMist" | "nordicSlate" | "atelierPaper"
-
 export type CurrencyCode = "CNY" | "USD"
 
 export type UsagePeriod = "today" | "7d" | "30d"
 
 export type WidgetTransparentStyle = "auto" | "clear" | "frosted"
 
-export type RootTabId = "overview" | "quotas" | "insights"
+export type RootTabIndex = 0 | 1 | 2 | 3
 
-export type InsightsSegmentId = "trace" | "control" | "health"
+export type RoutingSegmentId = "trace" | "control"
 
 export interface MagpieSettings {
   baseUrl: string
-  palette: PaletteId
+  reduceMotion: boolean
   currency: CurrencyCode
   period: UsagePeriod
   privacyMask: boolean
@@ -28,8 +26,6 @@ export interface MagpieConnectionConfig {
   webKey: string
   cookieName: string
 }
-
-// ---------- Raw Magpie API Shapes ----------
 
 export interface MagpieTrafficResponse {
   up: number
@@ -270,6 +266,7 @@ export interface MagpieTraceRoute {
   tries?: MagpieTraceTry[]
   done?: boolean
   status?: number
+  error?: string
   ms?: number
   tokens?: number
   out?: number
@@ -414,12 +411,18 @@ export interface MagpieProviderEntry {
   id: string
   name: string
   icon?: string
+  account?: {
+    user?: string
+    agent?: string
+    agentName?: string
+    agentIcon?: string
+  }
   preset?: string
   billing?: string
   billingKind?: string
   ready?: boolean
   off?: boolean
-  models?: string[]
+  models?: Array<string | { id?: string; name?: string; on?: boolean }>
   accountRests?: Record<string, MagpieRestInfo[]>
   keyList?: Array<{
     name?: string
@@ -429,17 +432,26 @@ export interface MagpieProviderEntry {
   }>
 }
 
-export interface MagpieProvidersResponse {
-  providers?: MagpieProviderEntry[]
+export interface MagpieGatewayRuntime {
+  url?: string
+  running?: boolean
+  mine?: boolean
+  paused?: boolean
+  version?: string
+  models?: number
 }
 
-// ---------- Normalized Intuitive UI Models ----------
+export interface MagpieProvidersResponse {
+  providers?: MagpieProviderEntry[]
+  gateway?: MagpieGatewayRuntime
+}
 
 export interface NormalizedQuotaWindow {
   name: string
   displayName: string
   remainingPercent: number
   usedPercent: number
+  overLimit?: boolean
   resetSecs?: number
   resetsAt?: string
   displayValue?: string
@@ -452,10 +464,18 @@ export interface NormalizedQuotaCard {
   key: string
   provider: string
   name: string
+  icon?: string
   plan: string
   user: string
   hasRealWindows: boolean
+  isBalanceOnly?: boolean
+  isSubscriptionOnly?: boolean
   balanceText?: string
+  estimate?: {
+    set?: number
+    spent?: number
+    left?: number
+  }
   until?: string
   windows: NormalizedQuotaWindow[]
   primaryWindow: NormalizedQuotaWindow
@@ -472,6 +492,7 @@ export interface NormalizedCooldownItem {
   key: string
   providerId: string
   providerName: string
+  providerIcon?: string
   subject: string
   model?: string
   until?: string
@@ -481,6 +502,7 @@ export interface NormalizedCooldownItem {
 export interface NormalizedAgentControl {
   id: string
   name: string
+  icon?: string
   wired: boolean
   native: boolean
   primaryFieldKey: string
@@ -501,9 +523,11 @@ export interface NormalizedTraceItem {
   seq: number
   time: string
   agent: string
+  agentIcon?: string
   requestedModel: string
   servedModel: string
   provider: string
+  providerIcon?: string
   groupName?: string
   done: boolean
   status: number
@@ -523,7 +547,10 @@ export interface DashboardSnapshot {
   isDemo: boolean
   fxRate: number
   gatewayPaused: boolean
+  gatewayRunning: boolean
+  gatewayMine: boolean
   servedModelsCount: number
+  iconMap: Record<string, string>
   traffic: MagpieTrafficResponse
   usage: MagpieUsageResponse
   saved: MagpieGroupsSavedResponse
@@ -540,6 +567,7 @@ export interface DashboardSnapshot {
   contextAgents: MagpieContextAgent[]
   mcp: MagpieMcpUsageResponse | null
   partialErrors: string[]
+  detailsPending?: boolean
 }
 
 export interface WidgetSnapshotPayload {
@@ -548,7 +576,6 @@ export interface WidgetSnapshotPayload {
   isRefreshing?: boolean
   currency: CurrencyCode
   fxRate: number
-  palette: PaletteId
   transparentStyle: WidgetTransparentStyle
   privacyMask: boolean
   gatewayPaused: boolean
