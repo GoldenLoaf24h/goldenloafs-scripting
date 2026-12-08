@@ -1,0 +1,41 @@
+name: Pack Magpie Dashboard
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/magpie-dashboard/**"
+      - ".github/workflows/pack-magpie.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Package magpie-dashboard.scripting
+        run: |
+          mkdir -p dist /tmp/magpie_stage
+          cp -r scripts/magpie-dashboard/* /tmp/magpie_stage/
+          if [ ! -d "/tmp/magpie_stage/assets" ] && [ -f "dist/magpie-dashboard.scripting" ]; then
+            unzip -q -o dist/magpie-dashboard.scripting "assets/*" -d /tmp/magpie_stage || true
+          fi
+          rm -f dist/magpie-dashboard.scripting
+          (cd /tmp/magpie_stage && zip -r -9 "$GITHUB_WORKSPACE/dist/magpie-dashboard.scripting" .)
+
+      - name: Commit and push updated archive
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist/magpie-dashboard.scripting
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git commit -m "chore(dist): auto-pack magpie-dashboard.scripting [skip ci]"
+          git push
