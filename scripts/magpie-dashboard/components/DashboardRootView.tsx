@@ -1,647 +1,636 @@
 import {
+  AppEvents,
   Button,
-  Capsule,
+  EmptyView,
   HStack,
   Image,
+  List,
+  Menu,
   Navigation,
   NavigationStack,
-  ScrollView,
-  Spacer,
+  ProgressView,
+  Script,
+  Section,
   Tab,
   TabView,
   Text,
+  VStack,
   useEffect,
-  useObservable,
+  useMemo,
   useRef,
   useState,
-  VStack,
-  Widget,
+  type CommonViewProps,
 } from "scripting"
 import type {
   DashboardSnapshot,
-  InsightsSegmentId,
-  MagpieConnectionConfig,
+  MagpieGroupEntry,
+  MagpieMcpServer,
   MagpieSettings,
-  MagpieStateOption,
-  NormalizedAgentControl,
-  NormalizedCooldownItem,
   NormalizedQuotaCard,
-  RootTabId,
-  UsagePeriod,
+  RootTabIndex,
+  RoutingSegmentId,
 } from "../models/types"
-import { MagpieRemoteClient } from "../services/magpie_client"
+import { MagpieApiError, MagpieRemoteClient } from "../services/magpie_client"
 import { sortQuotaCards } from "../services/normalizers"
-import { buildWidgetPayload, fetchDashboardSnapshot } from "../services/snapshot"
+import { DashboardReader, refreshQuotasBatch, type DashboardScope } from "../services/snapshot"
 import { buildDemoSnapshot } from "../utils/demo"
-import { hapticError, hapticLight, hapticSuccess, Motion, runWithSpring } from "../utils/motion"
+import { hapticError, hapticSelection, hapticSuccess, Motion, runWithSpring, setReducedMotion } from "../utils/motion"
 import {
   clearConnectionConfig,
+  clearWidgetSnapshot,
   loadConnectionConfig,
   loadSettings,
-  loadWidgetSnapshot,
+  requestWidgetReload,
   saveConnectionConfig,
   saveSettings,
-  saveWidgetSnapshot,
 } from "../utils/storage"
-import {
-  adaptiveProminentButtonStyle,
-  adaptiveSecondaryButtonStyle,
-  getTheme,
-  Space,
-  Type,
-} from "../utils/theme"
-import { GlassCard } from "./GlassSurface"
-import { InsightsTab } from "./InsightsTab"
+import { adaptiveProminentButtonStyle, spendHeroGradient, supportsZoomTransition, SystemTint, Type } from "../utils/theme"
+import { AnalyticsDetailView, McpServerDetailView, RoutingGroupDetailView } from "./DetailViews"
+import { HealthTab } from "./HealthTab"
 import { OverviewTab } from "./OverviewTab"
+import { InlineBanner } from "./Primitives"
+import { setIconRemoteConnection } from "./ProviderIcon"
+import { QuotaDetailSheet } from "./QuotaDetailSheet"
 import { QuotasTab } from "./QuotasTab"
+import { RoutingTab } from "./RoutingTab"
 import { SettingsSheet } from "./SettingsSheet"
-import { InlineBanner, QuietEmptyState, SkeletonCard } from "./States"
+import { HeroGlassCard, insetListRowProps } from "./Surface"
 
-export function DashboardRootView() {
+type Namespace = NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
+type Notice = { ok: boolean; text: string; after?: () => void }
+type SavedReading = { reader: DashboardReader; data?: DashboardSnapshot; error?: string }
+
+type DetailRoute =
+  | { kind: "quota"; key: string; source: string }
+  | { kind: "analytics"; source: string }
+  | { kind: "group"; group: MagpieGroupEntry; source: string }
+  | { kind: "mcp"; server: MagpieMcpServer; source: string }
+  | null
+
+const TAB_META = [
+  { id: 0 as RootTabIndex, title: "总览", navTitle: "Magpie 看板", icon: "chart.bar.doc.horizontal.fill" },
+  { id: 1 as RootTabIndex, title: "额度", navTitle: "订阅额度", icon: "gauge.with.dots.needle.67percent" },
+  { id: 2 as RootTabIndex, title: "路由", navTitle: "路由与管控", icon: "point.3.connected.trianglepath.dotted" },
+  { id: 3 as RootTabIndex, title: "体检", navTitle: "健康体检", icon: "heart.text.square.fill" },
+] as const
+
+export function DashboardRootView({
+  isHomeScreen,
+  zoomNamespace,
+}: {
+  isHomeScreen: boolean
+  zoomNamespace?: Namespace
+}) {
   const dismiss = Navigation.useDismiss()
-  const activeTab = useObservable<RootTabId>("overview")
+  const [activeTab, setActiveTab] = useState<RootTabIndex>(0)
+  const [routingSegment, setRoutingSegment] = useState<RoutingSegmentId>("trace")
+  const [settings, setSettings] = useState(loadSettings)
+  const [connection, setConnection] = useState(loadConnectionConfig)
+  const [readings, setReadings] = useState<Record<string, SavedReading>>({})
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [detail, setDetail] = useState<DetailRoute>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [testResults, setTestResults] = useState<Record<string, { ok: boolean; message: string }>>({})
 
-  const [settings, setSettings] = useState<MagpieSettings>(() => loadSettings())
-  const [connection, setConnection] = useState<MagpieConnectionConfig | null>(() =>
-    loadConnectionConfig()
+  const latest = useRef({ settings, connection })
+  const activity = useRef({ foreground: true, selected: true })
+  const refresh = useRef<(force?: boolean, replace?: boolean) => Promise<void>>(async () => {})
+  const action = useRef<AbortController | null>(null)
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const alive = useRef(true)
+
+  const scope: DashboardScope =
+    activeTab === 0
+      ? "overview"
+      : activeTab === 1
+        ? "quotas"
+        : activeTab === 2
+          ? routingSegment
+          : "health"
+
+  const query = scope === "overview" || scope === "health" ? `${scope}:${settings.period}` : scope
+  const reader = useMemo(() => (connection ? new DashboardReader(connection) : null), [connection])
+  const demo = useMemo(
+    () => (settings.demoMode ? buildDemoSnapshot(settings.period) : null),
+    [settings.demoMode, settings.period]
   )
-  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(() => {
-    const initialSettings = loadSettings()
-    const initialConn = loadConnectionConfig()
-    if (initialSettings.demoMode) return buildDemoSnapshot(initialSettings.period)
-    if (!initialConn) return null
-    return null
-  })
-  const [loading, setLoading] = useState<boolean>(false)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null)
-  const [busyAction, setBusyAction] = useState<string | null>(null)
-  const [insightsSegment, setInsightsSegment] = useState<InsightsSegmentId>("trace")
-  const [settingsOpen, setSettingsOpen] = useState<boolean>(false)
-  const [providerTestStatus, setProviderTestStatus] = useState<
-    Record<string, { ok: boolean; message: string }>
-  >({})
 
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const theme = getTheme(settings.palette)
+  const current = !demo && readings[query]?.reader === reader ? readings[query] : undefined
+  const lastOverview =
+    scope === "overview" && !current?.error && !current?.data
+      ? Object.entries(readings).find(
+          ([key, reading]) => key.startsWith("overview:") && reading.reader === reader && reading.data
+        )?.[1].data
+      : undefined
+  const data = demo ?? current?.data ?? lastOverview
 
-  const showToast = (ok: boolean, text: string) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
-    runWithSpring(() => setToast({ ok, text }), Motion.tactileTap())
-    toastTimerRef.current = setTimeout(() => {
-      runWithSpring(() => setToast(null), Motion.tactileTap())
-    }, 3200)
-  }
-
-  const syncWidget = (snap: DashboardSnapshot, cfg: MagpieSettings) => {
-    try {
-      const existing = loadWidgetSnapshot()
-      saveWidgetSnapshot(buildWidgetPayload(snap, cfg, existing))
-      Widget.reloadAll()
-    } catch {}
-  }
-
-  const loadSnapshot = async (
-    nextSettings: MagpieSettings = settings,
-    nextConn: MagpieConnectionConfig | null = connection,
-    silent = false
-  ) => {
-    if (!silent) setLoading(true)
-    setErrorMsg(null)
-    try {
-      if (nextSettings.demoMode) {
-        const demo = buildDemoSnapshot(nextSettings.period)
-        setSnapshot(demo)
-        syncWidget(demo, nextSettings)
-        return
-      }
-      if (!nextConn) {
-        setSnapshot(null)
-        return
-      }
-      const snap = await fetchDashboardSnapshot(nextConn, nextSettings)
-      setSnapshot(snap)
-      syncWidget(snap, nextSettings)
-      if (snap.partialErrors.length > 0 && !silent) {
-        showToast(false, `部分模块同步受限：${snap.partialErrors[0]}`)
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "远程同步失败"
-      setErrorMsg(msg)
-      if (!silent) hapticError()
-    } finally {
-      if (!silent) setLoading(false)
+  const snapshot = useMemo(() => {
+    if (!data?.quotas.length) return data
+    const pins = new Set(settings.pinnedQuotaKeys)
+    return {
+      ...data,
+      quotas: sortQuotaCards(data.quotas.map((quota) => ({ ...quota, pinned: pins.has(quota.key) }))),
     }
+  }, [data, settings.pinnedQuotaKeys])
+
+  setReducedMotion(settings.reduceMotion)
+  setIconRemoteConnection(settings.demoMode ? null : connection)
+
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+      action.current?.abort()
+      clearTimeout(noticeTimer.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    let live = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let flight: { controller: AbortController; promise: Promise<void>; force: boolean } | undefined
+    const canRead = () => live && activity.current.foreground && activity.current.selected
+    const stop = () => {
+      clearTimeout(timer)
+      flight?.controller.abort()
+      flight = undefined
+    }
+
+    function run(force = false, replace = false): Promise<void> {
+      if (!canRead() || !reader || settings.demoMode) return Promise.resolve()
+      if (flight && !replace && (!force || flight.force)) return flight.promise
+      stop()
+      const controller = new AbortController()
+      const valid = () => canRead() && !controller.signal.aborted
+      const publish = (next: DashboardSnapshot, primary = false) => {
+        if (!valid()) return
+        setReadings((previous) => {
+          const prior = previous[query]
+          if (primary && prior?.reader === reader && prior.data) return previous
+          return { ...previous, [query]: { reader, data: next } }
+        })
+      }
+      const promise = reader
+        .read(scope, latest.current.settings, controller.signal, force, (next) => publish(next, true))
+        .then((next) => publish(next))
+        .catch((error: unknown) => {
+          if (!valid()) return
+          const auth = error instanceof MagpieApiError && error.isAuthError
+          if (auth) {
+            clearWidgetSnapshot()
+            requestWidgetReload()
+          }
+          setReadings((previous) => ({
+            ...(auth ? {} : previous),
+            [query]: {
+              reader,
+              data: !auth && previous[query]?.reader === reader ? previous[query].data : undefined,
+              error: error instanceof MagpieApiError ? error.message : "暂时无法读取远程数据",
+            },
+          }))
+        })
+        .finally(() => {
+          if (flight?.controller !== controller) return
+          flight = undefined
+          if (canRead() && settings.autoPollSeconds > 0) {
+            timer = setTimeout(() => void run(), settings.autoPollSeconds * 1000)
+          }
+        })
+      flight = { controller, promise, force }
+      return promise
+    }
+
+    refresh.current = run
+    const phaseChanged = (phase: string) => {
+      activity.current.foreground = phase === "active"
+      if (canRead()) void run()
+      else stop()
+    }
+    AppEvents.scenePhase.addListener(phaseChanged)
+    const offHome =
+      isHomeScreen && typeof Script.onHomeTabEvent === "function"
+        ? Script.onHomeTabEvent((event) => {
+            if (event === "reselected") return
+            activity.current.selected = event === "selected"
+            if (canRead()) void run()
+            else stop()
+          })
+        : undefined
+    void run()
+    return () => {
+      live = false
+      stop()
+      AppEvents.scenePhase.removeListener(phaseChanged)
+      offHome?.()
+    }
+  }, [reader, scope, query, isHomeScreen, settings.demoMode, settings.autoPollSeconds])
+
+  function showNotice(ok: boolean, text: string) {
+    clearTimeout(noticeTimer.current)
+    runWithSpring(() => setNotice({ ok, text }), Motion.disclosure())
+    noticeTimer.current = setTimeout(() => runWithSpring(() => setNotice(null), Motion.disclosure()), 3200)
   }
 
-  useEffect(() => {
-    void loadSnapshot(settings, connection, false)
-  }, [connection?.baseUrl, connection?.webKey, settings.demoMode, settings.period])
-
-  useEffect(() => {
-    if (!settings.autoPollSeconds || settings.autoPollSeconds <= 0) return
-    if (settings.demoMode || !connection) return
-    const timer = setInterval(() => {
-      void loadSnapshot(settings, connection, true)
-    }, settings.autoPollSeconds * 1000)
-    return () => clearInterval(timer)
-  }, [settings.autoPollSeconds, settings.demoMode, settings.period, connection?.baseUrl, connection?.webKey])
-
-  const updateSettings = (next: MagpieSettings) => {
+  function updateSettings(next: MagpieSettings) {
+    const previous = latest.current.settings
+    latest.current.settings = next
     setSettings(next)
-    saveSettings(next)
-    if (snapshot) syncWidget(snapshot, next)
+    if (!saveSettings(next)) showNotice(false, "设置仅在本次运行生效。")
+    if (previous.demoMode !== next.demoMode) {
+      action.current?.abort()
+      setDetail(null)
+      setReadings({})
+      clearWidgetSnapshot()
+    }
+    if (
+      previous.demoMode !== next.demoMode ||
+      previous.privacyMask !== next.privacyMask ||
+      previous.currency !== next.currency ||
+      previous.pinnedQuotaKeys !== next.pinnedQuotaKeys ||
+      previous.widgetTransparentStyle !== next.widgetTransparentStyle ||
+      previous.widgetRefreshMinutes !== next.widgetRefreshMinutes
+    ) {
+      requestWidgetReload()
+    }
   }
 
-  const handleChangePeriod = (period: UsagePeriod) => {
-    updateSettings({ ...settings, period })
+  function changeConnection(config: typeof connection) {
+    action.current?.abort()
+    latest.current.connection = config
+    setConnection(config)
+    setDetail(null)
+    setReadings({})
+    setTestResults({})
+    clearWidgetSnapshot()
+    requestWidgetReload()
+    return true
   }
 
-  const handleTogglePin = (quotaKey: string) => {
-    const exists = settings.pinnedQuotaKeys.includes(quotaKey)
-    const pinnedQuotaKeys = exists
-      ? settings.pinnedQuotaKeys.filter((k) => k !== quotaKey)
-      : [quotaKey, ...settings.pinnedQuotaKeys]
-    const nextSettings = { ...settings, pinnedQuotaKeys }
-    updateSettings(nextSettings)
-    if (snapshot) {
-      const updated: DashboardSnapshot = {
-        ...snapshot,
-        quotas: sortQuotaCards(
-          snapshot.quotas.map((q) => ({ ...q, pinned: pinnedQuotaKeys.includes(q.key) }))
-        ),
-      }
-      setSnapshot(updated)
-      syncWidget(updated, nextSettings)
-    }
-    showToast(true, exists ? "已取消置顶" : "已置顶，将优先展示在桌面小组件")
-  }
-
-  const requireLiveClient = (): MagpieRemoteClient | null => {
-    if (settings.demoMode) {
-      showToast(true, "演示模式下仅模拟状态，连接真实 Magpie 后可远程下发。")
-      return null
-    }
-    if (!connection) {
-      setSettingsOpen(true)
-      return null
-    }
-    return new MagpieRemoteClient(connection)
-  }
-
-  const handleToggleGatewayPause = async (pause: boolean) => {
-    const confirmed = await Dialog.confirm({
-      title: pause ? "暂停远程网关？" : "恢复远程网关？",
-      message: pause
-        ? "暂停后，所有接入 Magpie 的 Agent 将暂时停止通过网关转发。"
-        : "恢复后，所有已接入的 Agent 将重新通过 Magpie 统一路由。",
-      cancelLabel: "取消",
-      confirmLabel: pause ? "暂停网关" : "立即恢复",
-    })
-    if (!confirmed) return
-
-    if (settings.demoMode && snapshot) {
-      setSnapshot({ ...snapshot, gatewayPaused: pause })
-      hapticSuccess()
-      showToast(true, pause ? "演示态：已模拟暂停网关" : "演示态：已模拟恢复网关")
-      return
-    }
-    const client = requireLiveClient()
-    if (!client) return
-
-    setBusyAction("gateway-pause")
+  async function request(
+    key: string,
+    perform: (client: MagpieRemoteClient, signal: AbortSignal) => Promise<Notice>,
+    sync = true
+  ) {
+    const origin = latest.current.connection
+    if (action.current || !origin || latest.current.settings.demoMode) return false
+    const controller = new AbortController()
+    action.current = controller
+    setBusy(key)
+    const valid = () => alive.current && !controller.signal.aborted && latest.current.connection === origin
     try {
-      const res = await client.setGatewayPaused(pause)
-      if (res?.error) {
+      const result = await perform(new MagpieRemoteClient(origin, controller.signal), controller.signal)
+      if (!valid()) return false
+      result.after?.()
+      if (result.ok) hapticSuccess()
+      else hapticError()
+      showNotice(result.ok, result.text)
+      if (sync) {
+        reader?.invalidate()
+        await refresh.current(true, true)
+        requestWidgetReload()
+      }
+      return result.ok
+    } catch (error) {
+      if (valid()) {
         hapticError()
-        showToast(false, res.error)
-      } else {
-        hapticSuccess()
-        showToast(true, pause ? "已远程暂停网关转发" : "网关已恢复在线")
-        await loadSnapshot(settings, connection, true)
+        showNotice(false, error instanceof MagpieApiError ? error.message : "操作未确认，请刷新后再试。")
+        if (error instanceof MagpieApiError && error.isAuthError) await refresh.current(true)
       }
-    } catch (err) {
-      hapticError()
-      showToast(false, err instanceof Error ? err.message : "操作失败")
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  const handleRefreshSingleQuota = async (quota: NormalizedQuotaCard) => {
-    const client = requireLiveClient()
-    if (!client) return
-    setBusyAction(`quota:${quota.key}`)
-    try {
-      await client.refreshQuota(quota.provider, quota.user || undefined)
-      hapticSuccess()
-      showToast(true, `${quota.name} 额度已刷新`)
-      await loadSnapshot(settings, connection, true)
-    } catch (err) {
-      hapticError()
-      showToast(false, err instanceof Error ? err.message : "额度刷新失败")
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  const handleRefreshAllQuotas = async () => {
-    if (settings.demoMode) {
-      await loadSnapshot(settings, connection, false)
-      hapticSuccess()
-      showToast(true, "已刷新演示数据")
-      return
-    }
-    const client = requireLiveClient()
-    if (!client || !snapshot) return
-    setBusyAction("refresh-all-quotas")
-    try {
-      const targets = snapshot.quotas.slice(0, 8)
-      await Promise.allSettled(
-        targets.map((q) => client.refreshQuota(q.provider, q.user || undefined))
-      )
-      hapticSuccess()
-      showToast(true, "已完成主力订阅额度同步")
-      await loadSnapshot(settings, connection, true)
-    } catch (err) {
-      hapticError()
-      showToast(false, err instanceof Error ? err.message : "批量刷新失败")
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  const handleLiftCooldown = async (item: NormalizedCooldownItem) => {
-    if (settings.demoMode && snapshot) {
-      setSnapshot({
-        ...snapshot,
-        cooldowns: snapshot.cooldowns.filter((c) => c.key !== item.key),
-      })
-      hapticSuccess()
-      showToast(true, "演示态：已解除冷却")
-      return
-    }
-    const client = requireLiveClient()
-    if (!client) return
-    setBusyAction(`unrest:${item.key}`)
-    try {
-      await client.unrestCooldown(item.key)
-      hapticSuccess()
-      showToast(true, `${item.providerName} 已提前放行`)
-      await loadSnapshot(settings, connection, true)
-    } catch (err) {
-      hapticError()
-      showToast(false, err instanceof Error ? err.message : "解除冷却失败")
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  const handleSwitchAgentModel = async (
-    agent: NormalizedAgentControl,
-    option: MagpieStateOption
-  ): Promise<boolean> => {
-    if (settings.demoMode && snapshot) {
-      setSnapshot({
-        ...snapshot,
-        agents: snapshot.agents.map((a) =>
-          a.id === agent.id
-            ? {
-                ...a,
-                currentModelValue: option.value,
-                currentModelLabel: option.label || option.value,
-              }
-            : a
-        ),
-      })
-      hapticSuccess()
-      showToast(true, `演示态：${agent.name} 已切至 ${option.label || option.value}`)
-      return true
-    }
-    const client = requireLiveClient()
-    if (!client) return false
-    setBusyAction(`agent:${agent.id}`)
-    try {
-      try {
-        await client.setAgentField(agent.id, agent.primaryFieldKey, option.value)
-      } catch {
-        await client.stageAgentField(agent.id, agent.primaryFieldKey, option.value)
-      }
-      hapticSuccess()
-      showToast(true, `${agent.name} 已切换至 ${option.label || option.value}`)
-      await loadSnapshot(settings, connection, true)
-      return true
-    } catch (err) {
-      hapticError()
-      showToast(false, err instanceof Error ? err.message : "切换模型失败")
       return false
     } finally {
-      setBusyAction(null)
+      if (action.current === controller) {
+        action.current = null
+        if (alive.current) setBusy(null)
+      }
     }
   }
 
-  const handleRescanAgents = async () => {
-    const client = requireLiveClient()
-    if (!client) return
-    setBusyAction("rescan-agents")
-    try {
-      await client.rescanAgents()
-      hapticSuccess()
-      showToast(true, "已重新扫描电脑端 Agent 状态")
-      await loadSnapshot(settings, connection, true)
-    } catch (err) {
-      hapticError()
-      showToast(false, err instanceof Error ? err.message : "扫描失败")
-    } finally {
-      setBusyAction(null)
-    }
+  async function toggleGateway(pause: boolean) {
+    if (!snapshot?.gatewayMine || snapshot.isDemo || busy || current?.error) return
+    const origin = latest.current.connection
+    const confirmed = await Dialog.confirm({
+      title: pause ? "暂停网关转发？" : "恢复网关转发？",
+      message: "此操作会影响通过该网关转发的所有 Agent。",
+      cancelLabel: "取消",
+      confirmLabel: pause ? "暂停" : "恢复",
+    })
+    if (!confirmed || !alive.current || origin !== latest.current.connection) return
+    await request("gateway-pause", async (client) => {
+      await client.setGatewayPaused(pause)
+      return { ok: true, text: pause ? "已暂停网关转发" : "已恢复网关转发" }
+    })
   }
 
-  const handleTestProvider = async (providerId: string, model?: string) => {
-    const client = requireLiveClient()
-    if (!client) return
-    setBusyAction(`test:${providerId}`)
-    const started = Date.now()
-    try {
-      await client.testProvider(providerId, model)
-      const ms = Date.now() - started
-      hapticSuccess()
-      setProviderTestStatus((prev) => ({
-        ...prev,
-        [providerId]: { ok: true, message: `连通正常 · ${ms}ms` },
-      }))
-    } catch (err) {
-      hapticError()
-      setProviderTestStatus((prev) => ({
-        ...prev,
-        [providerId]: {
-          ok: false,
-          message: err instanceof Error ? err.message.slice(0, 40) : "测活未通过",
-        },
-      }))
-    } finally {
-      setBusyAction(null)
-    }
+  function pinQuota(key: string) {
+    const previous = latest.current.settings
+    const pins = previous.pinnedQuotaKeys
+    updateSettings({
+      ...previous,
+      pinnedQuotaKeys: pins.includes(key) ? pins.filter((item) => item !== key) : [key, ...pins],
+    })
   }
 
-  const renderOnboarding = () => (
-    <GlassCard paletteId={settings.palette} padding={22} alignment="center" spacing={16}>
-      <Image
-        systemName="waveform.path.ecg.rectangle.fill"
-        font={42}
-        foregroundStyle={theme.accent}
+  function refreshQuotas(items: NormalizedQuotaCard[], key: string) {
+    return request(key, async (client, signal) => {
+      const { succeeded, failed } = await refreshQuotasBatch(client, items, 3, signal)
+      return { ok: succeeded > 0 && failed === 0, text: `已同步 ${succeeded}/${succeeded + failed} 个账号额度` }
+    })
+  }
+
+  const zoom = settings.reduceMotion || !supportsZoomTransition() ? undefined : zoomNamespace
+  const zoomTransition = (source: string) =>
+    zoom ? ({ type: "zoom", namespace: zoom, sourceID: source } as const) : undefined
+
+  const selectedQuota =
+    detail?.kind === "quota" ? snapshot?.quotas.find((q) => q.key === detail.key) : undefined
+
+  const detailDestination = {
+    isPresented: detail !== null,
+    onChanged: (presented: boolean) => {
+      if (!presented) setDetail(null)
+    },
+    content:
+      detail?.kind === "quota" && selectedQuota ? (
+        <QuotaDetailSheet
+          key={selectedQuota.key}
+          embedded={true}
+          navigationTransition={zoomTransition(detail.source)}
+          quota={selectedQuota}
+          history={snapshot?.quotaHistory ?? []}
+          settings={settings}
+          refreshing={busy === `quota:${selectedQuota.key}`}
+          readOnly={Boolean(busy) || Boolean(demo) || Boolean(current?.error)}
+          onRefreshSingle={(quota) => void refreshQuotas([quota], `quota:${quota.key}`)}
+          onTogglePin={pinQuota}
+        />
+      ) : detail?.kind === "analytics" && snapshot ? (
+        <AnalyticsDetailView
+          snapshot={snapshot}
+          settings={settings}
+          navigationTransition={zoomTransition(detail.source)}
+        />
+      ) : detail?.kind === "group" && snapshot ? (
+        <RoutingGroupDetailView
+          group={detail.group}
+          iconMap={snapshot.iconMap}
+          navigationTransition={zoomTransition(detail.source)}
+        />
+      ) : detail?.kind === "mcp" ? (
+        <McpServerDetailView
+          server={detail.server}
+          navigationTransition={zoomTransition(detail.source)}
+        />
+      ) : (
+        <Text padding={20}>暂无详情数据</Text>
+      ),
+  }
+
+  const hasStatus = Boolean(notice || current?.error || snapshot?.partialErrors.length || !snapshot)
+  const statusRows = hasStatus ? (
+    <Section>
+      {notice ? (
+        <HStack spacing={8} transition={Motion.bannerTransition()}>
+          <Image
+            systemName={notice.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill"}
+            foregroundStyle={notice.ok ? SystemTint.good : SystemTint.warn}
+          />
+          <Text font={Type.caption} foregroundStyle="secondaryLabel">
+            {notice.text}
+          </Text>
+        </HStack>
+      ) : null}
+      {current?.error ? (
+        <InlineBanner
+          icon="wifi.exclamationmark"
+          title={snapshot ? "同步失败 · 保留上次记录" : "未能连接 Magpie"}
+          message={current.error}
+          tone="coral"
+          actionLabel="重试"
+          onAction={() => void refresh.current(true)}
+        />
+      ) : null}
+      {snapshot?.partialErrors.length ? (
+        <InlineBanner
+          icon="clock.badge.exclamationmark"
+          title="部分数据暂不可用"
+          message={snapshot.partialErrors.join("；")}
+          tone="amber"
+        />
+      ) : null}
+      {!connection && !demo ? (
+        <VStack {...insetListRowProps()}>
+          <HeroGlassCard fill={spendHeroGradient(false, false)} padding={20} spacing={12}>
+            <Image systemName="antenna.radiowaves.left.and.right" font={26} foregroundStyle={SystemTint.accent} />
+            <Text font="headline">连接你的 Magpie 控制台</Text>
+            <Text font={Type.subhead} foregroundStyle="secondaryLabel" lineSpacing={3}>
+              粘贴带密钥的远程控制台链接，实时查看路由省钱战报、多账号额度雷达、请求轨迹与上下文健康。
+            </Text>
+            <HStack spacing={10} padding={{ top: 4 }}>
+              <Button title="连接控制台" buttonStyle={adaptiveProminentButtonStyle()} action={() => setSettingsOpen(true)} />
+              <Button
+                title="体验演示"
+                buttonStyle="bordered"
+                action={() => updateSettings({ ...latest.current.settings, demoMode: true })}
+              />
+            </HStack>
+          </HeroGlassCard>
+        </VStack>
+      ) : !snapshot && !current?.error ? (
+        <HStack frame={{ maxWidth: "infinity" }} padding={{ vertical: 20 }}>
+          <ProgressView />
+        </HStack>
+      ) : null}
+    </Section>
+  ) : null
+
+  const settingsSheetConfig = {
+    isPresented: settingsOpen,
+    onChanged: setSettingsOpen,
+    content: settingsOpen ? (
+      <SettingsSheet
+        settings={settings}
+        connection={connection}
+        onSaveConnection={(config) => saveConnectionConfig(config) && changeConnection(config)}
+        onClearConnection={() => clearConnectionConfig() && changeConnection(null)}
+        onUpdateSettings={updateSettings}
+        onDismiss={() => setSettingsOpen(false)}
       />
-      <VStack alignment="center" spacing={6}>
-        <Text font={20} fontWeight="bold" foregroundStyle={theme.inkPrimary}>
-          欢迎使用 Magpie 看板
-        </Text>
-        <Text
-          font={Type.body}
-          foregroundStyle={theme.inkSecondary}
-          multilineTextAlignment="center"
-          lineSpacing={3}
-        >
-          只需粘贴电脑端 Magpie 远程控制台链接，即可一站式掌握实时路由脉搏、订阅额度、省钱战报与透明小组件。
-        </Text>
-      </VStack>
-      <VStack spacing={10} frame={{ maxWidth: "infinity" }}>
-        <Button
-          buttonStyle={adaptiveProminentButtonStyle()}
-          frame={{ maxWidth: "infinity" }}
-          action={() => {
-            hapticLight()
-            setSettingsOpen(true)
-          }}
-        >
-          <Text font={Type.body} fontWeight="semibold" frame={{ maxWidth: "infinity" }}>
-            连接我的远程 Magpie
-          </Text>
-        </Button>
-        <Button
-          buttonStyle={adaptiveSecondaryButtonStyle()}
-          frame={{ maxWidth: "infinity" }}
-          action={() => {
-            hapticLight()
-            updateSettings({ ...settings, demoMode: true })
-          }}
-        >
-          <Text font={Type.body} fontWeight="medium" frame={{ maxWidth: "infinity" }}>
-            先看演示效果
-          </Text>
-        </Button>
-      </VStack>
-    </GlassCard>
-  )
+    ) : (
+      <EmptyView />
+    ),
+  }
 
-  const wrapPage = (title: string, content: JSX.Element) => (
-    <NavigationStack>
-      <ScrollView
-        navigationTitle={title}
-        navigationBarTitleDisplayMode="large"
-        background={theme.canvas}
-        refreshable={async () => {
-          hapticLight()
-          await loadSnapshot(settings, connection, false)
-        }}
+  function renderTabBody(tabId: RootTabIndex) {
+    if (!snapshot) return null
+    if (tabId === 0) {
+      return (
+        <OverviewTab
+          snapshot={snapshot}
+          settings={settings}
+          zoomNamespace={zoom}
+          onChangePeriod={(period) => updateSettings({ ...latest.current.settings, period })}
+          onOpenQuotas={() => {
+            hapticSelection()
+            setActiveTab(1)
+          }}
+          onOpenQuotaDetail={(quota, source) => setDetail({ kind: "quota", key: quota.key, source })}
+          onOpenAnalyticsDetail={(source) => setDetail({ kind: "analytics", source })}
+          onOpenRouting={(seg) => {
+            hapticSelection()
+            setRoutingSegment(seg)
+            setActiveTab(2)
+          }}
+        />
+      )
+    }
+    if (tabId === 1) {
+      return (
+        <QuotasTab
+          snapshot={snapshot}
+          settings={settings}
+          namespace={zoom}
+          busyAction={busy ?? (current?.error ? "stale" : null)}
+          onOpenQuota={(quota, source) => setDetail({ kind: "quota", key: quota.key, source })}
+          onTogglePin={pinQuota}
+          onRefreshSingleQuota={(quota) => void refreshQuotas([quota], `quota:${quota.key}`)}
+          onRefreshAllQuotas={() => void refreshQuotas(snapshot.quotas.slice(0, 8), "refresh-all-quotas")}
+        />
+      )
+    }
+    if (tabId === 2) {
+      return (
+        <RoutingTab
+          snapshot={snapshot}
+          settings={settings}
+          segment={routingSegment}
+          zoomNamespace={zoom}
+          busyAction={busy ?? (current?.error ? "stale" : null)}
+          providerTestStatus={testResults}
+          onChangeSegment={setRoutingSegment}
+          onOpenGroupDetail={(group, source) => setDetail({ kind: "group", group, source })}
+          onToggleGatewayPause={toggleGateway}
+          onLiftCooldown={(item) =>
+            void request(`unrest:${item.key}`, async (client) => {
+              await client.unrestCooldown(item.key)
+              return { ok: true, text: "已解除该通道冷却" }
+            })
+          }
+          onSwitchAgentModel={(agent, option) =>
+            request(`agent:${agent.id}`, async (client) => {
+              if (agent.wired) await client.setAgentField(agent.id, agent.primaryFieldKey, option.value)
+              else await client.stageAgentField(agent.id, agent.primaryFieldKey, option.value)
+              return { ok: true, text: agent.wired ? "模型配置已更新" : "已暂存模型配置" }
+            })
+          }
+          onRescanAgents={() =>
+            void request("rescan-agents", async (client) => {
+              await client.rescanAgents()
+              return { ok: true, text: "已重新扫描 Agent" }
+            })
+          }
+          onTestProvider={(id, model) =>
+            void request(
+              `test:${id}`,
+              async (client) => {
+                const outcome = (await client.testProvider(id, model)) as { ok?: boolean; success?: boolean } | null
+                const ok = outcome?.ok === true || outcome?.success === true
+                const message = ok
+                  ? "连通正常"
+                  : outcome?.ok === false || outcome?.success === false
+                    ? "测活失败"
+                    : "已提交测活请求"
+                return {
+                  ok: outcome?.ok !== false && outcome?.success !== false,
+                  text: message,
+                  after: () => setTestResults((prev) => ({ ...prev, [id]: { ok, message } })),
+                }
+              },
+              false
+            )
+          }
+        />
+      )
+    }
+    return (
+      <HealthTab
+        snapshot={snapshot}
+        zoomNamespace={zoom}
+        onOpenMcpDetail={(server, source) => setDetail({ kind: "mcp", server, source })}
+      />
+    )
+  }
+
+  function renderTabList(tabId: RootTabIndex) {
+    const meta = TAB_META[tabId]
+    return (
+      <List
+        listStyle="insetGroup"
+        listRowSpacing={10}
+        navigationTitle={meta.navTitle}
+        navigationBarTitleDisplayMode="inline"
+        refreshable={() => refresh.current(true)}
+        navigationDestination={activeTab === tabId ? detailDestination : undefined}
         toolbar={{
-          topBarLeading: (
-            <Button
-              title="关闭"
-              systemImage="xmark"
-              action={dismiss}
-            />
+          topBarLeading: isHomeScreen ? (
+            <Menu title={meta.title} systemImage={meta.icon}>
+              {TAB_META.map((item) => (
+                <Button
+                  key={item.id}
+                  title={item.title}
+                  systemImage={item.icon}
+                  action={() => {
+                    hapticSelection()
+                    setActiveTab(item.id)
+                  }}
+                />
+              ))}
+            </Menu>
+          ) : (
+            <Button title="关闭" systemImage="xmark" action={dismiss} />
           ),
           topBarTrailing: (
-            <HStack spacing={14}>
+            <HStack spacing={10}>
               <Button
                 title="刷新"
                 systemImage="arrow.clockwise"
-                action={() => {
-                  hapticLight()
-                  void loadSnapshot(settings, connection, false)
-                }}
+                action={() => void refresh.current(true)}
+                disabled={!connection || settings.demoMode}
               />
-              <Button
-                title="设置"
-                systemImage="slider.horizontal.3"
-                action={() => {
-                  hapticLight()
-                  setSettingsOpen(true)
-                }}
-              />
+              <Button title="设置" systemImage="gearshape" action={() => setSettingsOpen(true)} />
             </HStack>
           ),
         }}
       >
-        <VStack
-          alignment="leading"
-          spacing={Space.sectionGap}
-          padding={{ horizontal: Space.pageX, top: 8, bottom: 28 }}
-          frame={{ maxWidth: "infinity" }}
-        >
-          {toast ? (
-            <HStack
-              spacing={8}
-              padding={{ horizontal: 14, vertical: 10 }}
-              background={
-                <Capsule fill={toast.ok ? theme.sageSoft : theme.coralSoft} />
-              }
-              frame={{ maxWidth: "infinity" }}
-            >
-              <Image
-                systemName={toast.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"}
-                font={14}
-                foregroundStyle={toast.ok ? theme.sage : theme.coral}
-              />
-              <Text
-                font={Type.caption}
-                fontWeight="semibold"
-                foregroundStyle={toast.ok ? theme.sage : theme.coral}
-                lineLimit={2}
-              >
-                {toast.text}
-              </Text>
-              <Spacer />
-            </HStack>
-          ) : null}
+        {statusRows}
+        {activeTab === tabId ? renderTabBody(tabId) : null}
+      </List>
+    )
+  }
 
-          {errorMsg ? (
-            <InlineBanner
-              icon="wifi.exclamationmark"
-              title="远程连接受阻"
-              message={errorMsg}
-              tone="coral"
-              paletteId={settings.palette}
-              actionLabel="去设置"
-              onAction={() => setSettingsOpen(true)}
-            />
-          ) : null}
-
-          {!snapshot && loading ? (
-            <VStack spacing={Space.sectionGap} frame={{ maxWidth: "infinity" }}>
-              <SkeletonCard paletteId={settings.palette} height={148} />
-              <SkeletonCard paletteId={settings.palette} height={172} />
-              <SkeletonCard paletteId={settings.palette} height={130} />
-            </VStack>
-          ) : !snapshot ? (
-            renderOnboarding()
-          ) : (
-            content
-          )}
-        </VStack>
-      </ScrollView>
-    </NavigationStack>
-  )
+  if (isHomeScreen) {
+    return (
+      <VStack spacing={0} tint={SystemTint.accent} sheet={settingsSheetConfig}>
+        {renderTabList(activeTab)}
+      </VStack>
+    )
+  }
 
   return (
     <TabView
-      selection={activeTab}
-      tint={theme.accent}
-      sheet={{
-        isPresented: settingsOpen,
-        onChanged: setSettingsOpen,
-        content: (
-          <SettingsSheet
-            settings={settings}
-            connection={connection}
-            onSaveConnection={(cfg) => {
-              saveConnectionConfig(cfg)
-              setConnection(cfg)
-            }}
-            onClearConnection={() => {
-              clearConnectionConfig()
-              setConnection(null)
-              if (!settings.demoMode) setSnapshot(null)
-            }}
-            onUpdateSettings={updateSettings}
-            onDismiss={() => setSettingsOpen(false)}
-          />
-        ),
+      tabIndex={activeTab}
+      onTabIndexChanged={(idx: number) => {
+        hapticSelection()
+        setActiveTab(idx as RootTabIndex)
       }}
+      tint={SystemTint.accent}
+      sheet={settingsSheetConfig}
     >
-      <Tab title="总览" systemImage="waveform.path.ecg" value="overview">
-        {wrapPage(
-          "Magpie 总览",
-          snapshot ? (
-            <OverviewTab
-              snapshot={snapshot}
-              settings={settings}
-              busyAction={busyAction}
-              onChangePeriod={handleChangePeriod}
-              onToggleGatewayPause={handleToggleGatewayPause}
-              onOpenControlTab={() => {
-                setInsightsSegment("control")
-                activeTab.setValue("insights")
-              }}
-              onOpenTraceTab={() => {
-                setInsightsSegment("trace")
-                activeTab.setValue("insights")
-              }}
-              onRefresh={() => void loadSnapshot(settings, connection, false)}
-            />
-          ) : (
-            <QuietEmptyState
-              systemImage="waveform"
-              title="等待连接"
-              message="连接后即可查看实时总览。"
-              paletteId={settings.palette}
-            />
-          )
-        )}
-      </Tab>
-
-      <Tab title="额度" systemImage="gauge.with.dots.needle.67percent" value="quotas">
-        {wrapPage(
-          "订阅额度",
-          snapshot ? (
-            <QuotasTab
-              snapshot={snapshot}
-              settings={settings}
-              busyAction={busyAction}
-              onTogglePin={handleTogglePin}
-              onRefreshSingleQuota={handleRefreshSingleQuota}
-              onRefreshAllQuotas={handleRefreshAllQuotas}
-            />
-          ) : (
-            <QuietEmptyState
-              systemImage="gauge.with.dots.needle.67percent"
-              title="等待连接"
-              message="连接后即可查看全部订阅额度。"
-              paletteId={settings.palette}
-            />
-          )
-        )}
-      </Tab>
-
-      <Tab title="洞察" systemImage="sparkles.rectangle.stack" value="insights">
-        {wrapPage(
-          "洞察与管控",
-          snapshot ? (
-            <InsightsTab
-              snapshot={snapshot}
-              settings={settings}
-              segment={insightsSegment}
-              busyAction={busyAction}
-              providerTestStatus={providerTestStatus}
-              onChangeSegment={(seg) =>
-                runWithSpring(() => setInsightsSegment(seg), Motion.surfaceSpring())
-              }
-              onToggleGatewayPause={handleToggleGatewayPause}
-              onLiftCooldown={handleLiftCooldown}
-              onSwitchAgentModel={handleSwitchAgentModel}
-              onRescanAgents={handleRescanAgents}
-              onTestProvider={handleTestProvider}
-            />
-          ) : (
-            <QuietEmptyState
-              systemImage="sparkles.rectangle.stack"
-              title="等待连接"
-              message="连接后即可查看轨迹与远程管控。"
-              paletteId={settings.palette}
-            />
-          )
-        )}
-      </Tab>
+      {TAB_META.map((item) => (
+        <Tab key={item.id} title={item.title} systemImage={item.icon} value={item.id}>
+          <NavigationStack>{renderTabList(item.id)}</NavigationStack>
+        </Tab>
+      ))}
     </TabView>
   )
 }

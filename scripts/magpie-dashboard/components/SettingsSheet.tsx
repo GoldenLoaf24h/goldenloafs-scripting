@@ -1,6 +1,5 @@
 import {
   Button,
-  Circle,
   Form,
   HStack,
   Image,
@@ -8,99 +7,106 @@ import {
   Picker,
   Section,
   SecureField,
-  Spacer,
   Text,
   TextField,
   Toggle,
+  useEffect,
+  useRef,
   useState,
-  VStack,
 } from "scripting"
 import type {
   CurrencyCode,
   MagpieConnectionConfig,
   MagpieSettings,
-  PaletteId,
   WidgetTransparentStyle,
 } from "../models/types"
 import { MagpieRemoteClient } from "../services/magpie_client"
 import { parseMagpieConnectionInput } from "../utils/format"
-import { hapticError, hapticLight, hapticSuccess } from "../utils/motion"
-import {
-  adaptiveProminentButtonStyle,
-  getTheme,
-  PALETTE_LIST,
-  Type,
-} from "../utils/theme"
+import { hapticError, hapticLight, hapticSuccess, Motion, runWithSpring } from "../utils/motion"
+import { adaptiveProminentButtonStyle, SystemTint, Type } from "../utils/theme"
 
 export function SettingsSheet(props: {
   settings: MagpieSettings
   connection: MagpieConnectionConfig | null
-  onSaveConnection: (config: MagpieConnectionConfig) => void
-  onClearConnection: () => void
+  onSaveConnection: (config: MagpieConnectionConfig) => boolean
+  onClearConnection: () => boolean
   onUpdateSettings: (next: MagpieSettings) => void
   onDismiss: () => void
 }) {
-  const theme = getTheme(props.settings.palette)
-  const [rawUrl, setRawUrl] = useState(
-    props.connection?.baseUrl || props.settings.baseUrl || ""
-  )
+  const [rawUrl, setRawUrl] = useState(props.connection?.baseUrl || props.settings.baseUrl || "")
   const [webKey, setWebKey] = useState(props.connection?.webKey || "")
   const [testing, setTesting] = useState(false)
   const [testNotice, setTestNotice] = useState<{ ok: boolean; text: string } | null>(null)
+  const test = useRef<AbortController | null>(null)
+  const latestSettings = useRef(props.settings)
+  latestSettings.current = props.settings
+
+  useEffect(() => () => test.current?.abort(), [])
+
+  const show = (next: { ok: boolean; text: string } | null) =>
+    runWithSpring(() => setTestNotice(next), Motion.tactile())
 
   const handleUrlChanged = (val: string) => {
     setRawUrl(val)
     if (val.includes("?k=") || val.includes("&k=")) {
       const parsed = parseMagpieConnectionInput(val, webKey)
+      if (!parsed.baseUrl || !parsed.webKey) return
       setRawUrl(parsed.baseUrl)
-      if (parsed.webKey) setWebKey(parsed.webKey)
-      setTestNotice({ ok: true, text: "已自动从链接中提取远程地址与密钥，点「保存并测试」即可连接。" })
+      setWebKey(parsed.webKey)
+      show({ ok: true, text: "已识别地址与密钥，点「保存并测试连接」即可生效。" })
+    } else if (parseMagpieConnectionInput(val).baseUrl !== props.connection?.baseUrl) {
+      setWebKey("")
+      show(null)
     }
   }
 
   const handleSaveAndTest = async () => {
+    if (test.current) return
     const parsed = parseMagpieConnectionInput(rawUrl, webKey)
     if (!parsed.baseUrl) {
       hapticError()
-      setTestNotice({ ok: false, text: "请先填写 Magpie 远程控制台地址。" })
+      show({ ok: false, text: "请输入 HTTPS 控制台地址（局域网支持 HTTP）。" })
       return
     }
     if (!parsed.webKey) {
       hapticError()
-      setTestNotice({ ok: false, text: "请填写访问密钥（或直接粘贴带 ?k= 的完整控制台链接）。" })
+      show({ ok: false, text: "请填写有效密钥，或粘贴带 ?k= 的完整控制台链接。" })
       return
     }
+    const controller = new AbortController()
+    test.current = controller
     setTesting(true)
-    setTestNotice(null)
+    show(null)
     try {
-      const client = new MagpieRemoteClient(parsed)
+      const client = new MagpieRemoteClient(parsed, controller.signal)
       const res = await client.ping()
+      if (controller.signal.aborted) return
       if (res.ok) {
+        if (!props.onSaveConnection(parsed)) {
+          hapticError()
+          show({ ok: false, text: "连接可用，但钥匙串写入失败。" })
+          return
+        }
         hapticSuccess()
-        props.onSaveConnection(parsed)
         props.onUpdateSettings({
-          ...props.settings,
+          ...latestSettings.current,
           baseUrl: parsed.baseUrl,
           demoMode: false,
         })
         setRawUrl(parsed.baseUrl)
         setWebKey(parsed.webKey)
-        setTestNotice({
-          ok: true,
-          text: `连接成功（${res.latencyMs}ms），密钥已安全写入 iOS 钥匙串。`,
-        })
+        show({ ok: true, text: `连接成功（${res.latencyMs}ms），密钥已安全写入 iOS 钥匙串。` })
       } else {
         hapticError()
-        setTestNotice({ ok: false, text: res.message || "连接校验失败" })
+        show({ ok: false, text: res.message || "连接校验失败" })
       }
     } catch (err) {
+      if (controller.signal.aborted) return
       hapticError()
-      setTestNotice({
-        ok: false,
-        text: err instanceof Error ? err.message : "无法连接到远程控制台",
-      })
+      show({ ok: false, text: err instanceof Error ? err.message : "无法连接到远程控制台" })
     } finally {
-      setTesting(false)
+      test.current = null
+      if (!controller.signal.aborted) setTesting(false)
     }
   }
 
@@ -117,7 +123,7 @@ export function SettingsSheet(props: {
           header={<Text>远程控制台连接</Text>}
           footer={
             <Text>
-              支持直接粘贴完整的「https://magpie-admin.../?k=密钥」链接，脚本会自动拆解并仅将密钥保存在系统 Keychain。
+              支持直接粘贴完整「https://magpie-admin.../?k=密钥」链接，脚本自动拆解并仅将密钥保存在系统 Keychain。
             </Text>
           }
         >
@@ -126,18 +132,16 @@ export function SettingsSheet(props: {
             prompt="https://magpie-admin.example.com"
             value={rawUrl}
             onChanged={handleUrlChanged}
+            disabled={testing}
           />
           <SecureField
             title="访问密钥"
             prompt="粘贴 ?k= 后的密钥"
             value={webKey}
             onChanged={setWebKey}
-          />
-          <Button
-            buttonStyle={adaptiveProminentButtonStyle()}
             disabled={testing}
-            action={handleSaveAndTest}
-          >
+          />
+          <Button buttonStyle={adaptiveProminentButtonStyle()} disabled={testing} action={handleSaveAndTest}>
             <HStack spacing={6} alignment="center" frame={{ maxWidth: "infinity" }}>
               <Image systemName="antenna.radiowaves.left.and.right" font={14} />
               <Text font={Type.body} fontWeight="semibold">
@@ -148,7 +152,8 @@ export function SettingsSheet(props: {
           {testNotice ? (
             <Text
               font={Type.caption}
-              foregroundStyle={testNotice.ok ? theme.sage : theme.coral}
+              foregroundStyle={testNotice.ok ? SystemTint.good : SystemTint.danger}
+              transition={Motion.bannerTransition()}
             >
               {testNotice.text}
             </Text>
@@ -157,64 +162,25 @@ export function SettingsSheet(props: {
             <Button
               role="destructive"
               title="清除已保存的连接密钥"
+              disabled={testing}
               action={() => {
                 hapticLight()
-                props.onClearConnection()
+                if (!props.onClearConnection()) {
+                  show({ ok: false, text: "钥匙串清除失败，请重试。" })
+                  return
+                }
                 setWebKey("")
-                setTestNotice({ ok: true, text: "已从钥匙串清除连接密钥。" })
+                show({ ok: true, text: "已清除连接密钥。" })
               }}
             />
           ) : null}
         </Section>
 
-        <Section header={<Text>零光污染配色集</Text>}>
-          {PALETTE_LIST.map((p) => {
-            const active = props.settings.palette === p.id
-            return (
-              <Button
-                key={p.id}
-                buttonStyle="plain"
-                action={() => {
-                  hapticLight()
-                  props.onUpdateSettings({ ...props.settings, palette: p.id as PaletteId })
-                }}
-              >
-                <HStack alignment="center" spacing={12} padding={{ vertical: 4 }}>
-                  <HStack spacing={4}>
-                    {p.swatchHex.map((hex, i) => (
-                      <Circle key={`${p.id}-${i}`} fill={hex as never} frame={{ width: 14, height: 14 }} />
-                    ))}
-                  </HStack>
-                  <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity" }}>
-                    <Text font={Type.title} fontWeight="semibold" foregroundStyle={theme.inkPrimary}>
-                      {p.name}
-                    </Text>
-                    <Text font={Type.caption} foregroundStyle={theme.inkMuted} lineLimit={1}>
-                      {p.subtitle}
-                    </Text>
-                  </VStack>
-                  <Spacer />
-                  {active ? (
-                    <Image systemName="checkmark.circle.fill" font={18} foregroundStyle={theme.accent} />
-                  ) : (
-                    <Circle
-                      stroke={{ shapeStyle: theme.hairline, strokeStyle: { lineWidth: 1.5 } }}
-                      frame={{ width: 18, height: 18 }}
-                    />
-                  )}
-                </HStack>
-              </Button>
-            )
-          })}
-        </Section>
-
-        <Section header={<Text>显示与隐私</Text>}>
+        <Section header={<Text>显示与交互</Text>}>
           <Picker
             title="费用币种"
             value={props.settings.currency}
-            onChanged={(val: string) =>
-              props.onUpdateSettings({ ...props.settings, currency: val as CurrencyCode })
-            }
+            onChanged={(val: string) => props.onUpdateSettings({ ...props.settings, currency: val as CurrencyCode })}
           >
             <Text tag="CNY">人民币 (¥)</Text>
             <Text tag="USD">美元 ($)</Text>
@@ -223,38 +189,38 @@ export function SettingsSheet(props: {
           <Toggle
             title="隐藏账号与邮箱"
             value={props.settings.privacyMask}
-            onChanged={(val: boolean) =>
-              props.onUpdateSettings({ ...props.settings, privacyMask: val })
-            }
+            onChanged={(val: boolean) => props.onUpdateSettings({ ...props.settings, privacyMask: val })}
+          />
+
+          <Toggle
+            title="减少动态效果"
+            value={props.settings.reduceMotion}
+            onChanged={(val: boolean) => props.onUpdateSettings({ ...props.settings, reduceMotion: val })}
           />
 
           <Toggle
             title="演示数据模式"
             value={props.settings.demoMode}
-            onChanged={(val: boolean) =>
-              props.onUpdateSettings({ ...props.settings, demoMode: val })
-            }
+            onChanged={(val: boolean) => props.onUpdateSettings({ ...props.settings, demoMode: val })}
           />
 
           <Picker
             title="前台静默轮询"
             value={String(props.settings.autoPollSeconds)}
-            onChanged={(val: string) =>
-              props.onUpdateSettings({ ...props.settings, autoPollSeconds: Number(val) || 0 })
-            }
+            onChanged={(val: string) => props.onUpdateSettings({ ...props.settings, autoPollSeconds: Number(val) || 0 })}
           >
             <Text tag="15">每 15 秒</Text>
-            <Text tag="20">每 20 秒（推荐）</Text>
+            <Text tag="30">每 30 秒（推荐）</Text>
             <Text tag="60">每 1 分钟</Text>
             <Text tag="0">仅手动下拉刷新</Text>
           </Picker>
         </Section>
 
         <Section
-          header={<Text>透明小组件与参数</Text>}
+          header={<Text>透明桌面小组件</Text>}
           footer={
             <Text>
-              在桌面长按小组件 › 编辑小组件 › 参数中可输入：spend（今日花费）、quota（主力额度）、或供应商名（如 codex、claude、workbuddy）。留空则自动展示综合看板。
+              编辑小组件参数可输入：spend（今日花费）、quota（主力额度）或供应商名（如 codex、claude）。留空则显示综合看板。
             </Text>
           }
         >
@@ -262,10 +228,7 @@ export function SettingsSheet(props: {
             title="背景通透策略"
             value={props.settings.widgetTransparentStyle}
             onChanged={(val: string) =>
-              props.onUpdateSettings({
-                ...props.settings,
-                widgetTransparentStyle: val as WidgetTransparentStyle,
-              })
+              props.onUpdateSettings({ ...props.settings, widgetTransparentStyle: val as WidgetTransparentStyle })
             }
           >
             <Text tag="auto">跟随系统（透明/模糊自动适配）</Text>
@@ -277,10 +240,7 @@ export function SettingsSheet(props: {
             title="小组件刷新频率"
             value={String(props.settings.widgetRefreshMinutes)}
             onChanged={(val: string) =>
-              props.onUpdateSettings({
-                ...props.settings,
-                widgetRefreshMinutes: Number(val) || 20,
-              })
+              props.onUpdateSettings({ ...props.settings, widgetRefreshMinutes: Number(val) || 20 })
             }
           >
             <Text tag="10">每 10 分钟</Text>

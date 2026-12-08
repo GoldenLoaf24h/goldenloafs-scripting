@@ -3,37 +3,31 @@ import {
   Capsule,
   HStack,
   Image,
+  List,
   NavigationStack,
-  RoundedRectangle,
-  ScrollView,
+  Section,
   Spacer,
   Text,
   TextField,
+  VStack,
   useMemo,
   useState,
-  VStack,
 } from "scripting"
-import type {
-  MagpieSettings,
-  MagpieStateOption,
-  NormalizedAgentControl,
-} from "../models/types"
+import type { MagpieStateOption, NormalizedAgentControl } from "../models/types"
 import { shortModelName } from "../utils/format"
 import { hapticLight } from "../utils/motion"
-import { getTheme, Radius, Space, Type } from "../utils/theme"
-import { GlassCard, Hairline } from "./GlassSurface"
-import { QuietEmptyState } from "./States"
+import { SystemTint, Type } from "../utils/theme"
+import { QuietEmptyState } from "./Primitives"
 
 export function AgentModelPickerSheet(props: {
   agent: NormalizedAgentControl
-  settings: MagpieSettings
   saving: boolean
   onSelect: (agent: NormalizedAgentControl, option: MagpieStateOption) => void
   onDismiss: () => void
 }) {
-  const { agent, settings } = props
-  const theme = getTheme(settings.palette)
+  const { agent } = props
   const [query, setQuery] = useState("")
+  const [limit, setLimit] = useState(28)
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -46,163 +40,130 @@ export function AgentModelPickerSheet(props: {
 
   const groups = useMemo(() => {
     const map = new Map<string, MagpieStateOption[]>()
-    for (const opt of filtered) {
+    for (const opt of filtered.slice(0, limit)) {
       const isRoute =
         opt.value.startsWith("group/") ||
         opt.value.includes("/group/") ||
         (opt.group || "").toLowerCase().includes("group")
-      const groupName = opt.group || (isRoute ? "路由组" : "可用模型")
+      const groupName = opt.group || (isRoute ? "智能路由组" : "可用模型")
       const list = map.get(groupName) || []
       list.push(opt)
       map.set(groupName, list)
     }
     return Array.from(map.entries())
-  }, [filtered])
+  }, [filtered, limit])
 
   return (
     <NavigationStack>
-      <ScrollView
+      <List
+        listStyle="insetGroup"
         navigationTitle={`切换 ${agent.name} 模型`}
         navigationBarTitleDisplayMode="inline"
-        background={theme.canvas}
         toolbar={{
           topBarTrailing: <Button title="取消" action={props.onDismiss} />,
         }}
       >
-        <VStack
-          alignment="leading"
-          spacing={Space.sectionGap}
-          padding={{ horizontal: Space.pageX, vertical: 16 }}
-          frame={{ maxWidth: "infinity" }}
-        >
-          {/* 当前绑定摘要 */}
-          <GlassCard paletteId={settings.palette} padding={Space.cardPad} spacing={6}>
-            <Text font={Type.caption} foregroundStyle={theme.inkMuted}>
-              当前使用（{agent.primaryFieldLabel}）
-            </Text>
-            <Text font={Type.section} fontWeight="semibold" foregroundStyle={theme.inkPrimary} lineLimit={2}>
+        <Section header={<Text>{`当前绑定（${agent.primaryFieldLabel}）`}</Text>}>
+          <VStack alignment="leading" spacing={4} padding={{ vertical: 2 }}>
+            <Text font={Type.title} fontWeight="semibold">
               {shortModelName(agent.currentModelLabel || agent.currentModelValue)}
             </Text>
-            <Text font={Type.caption} foregroundStyle={theme.inkMuted}>
-              切换后将远程写入 Magpie 配置，Agent 新会话立即生效。
+            <Text font={Type.caption} foregroundStyle="secondaryLabel">
+              {agent.wired ? "切换会立即更新远程配置，新会话生效。" : "Agent 尚未接入，选择会暂存为待应用配置。"}
             </Text>
-          </GlassCard>
+          </VStack>
+        </Section>
 
-          {/* 搜索框 */}
-          <HStack
-            spacing={8}
-            padding={{ horizontal: 12, vertical: 10 }}
-            background={
-              <RoundedRectangle
-                cornerRadius={Radius.inner}
-                style="continuous"
-                fill={theme.surfaceElevated}
-                stroke={{ shapeStyle: theme.hairline, strokeStyle: { lineWidth: 0.6 } }}
-              />
-            }
-          >
-            <Image systemName="magnifyingglass" font={14} foregroundStyle={theme.inkMuted} />
+        <Section>
+          <HStack spacing={8}>
+            <Image systemName="magnifyingglass" font={14} foregroundStyle="secondaryLabel" />
             <TextField
               title="搜索模型或路由组"
               value={query}
-              onChanged={setQuery}
-              font={Type.body}
+              onChanged={(value: string) => {
+                setQuery(value)
+                setLimit(28)
+              }}
             />
             {query.length > 0 ? (
               <Button buttonStyle="plain" action={() => setQuery("")}>
-                <Image systemName="xmark.circle.fill" font={14} foregroundStyle={theme.inkMuted} />
+                <Image systemName="xmark.circle.fill" font={14} foregroundStyle="secondaryLabel" />
               </Button>
             ) : null}
           </HStack>
+        </Section>
 
-          {/* 分组选项列表 */}
-          {groups.length === 0 ? (
-            <GlassCard paletteId={settings.palette}>
-              <QuietEmptyState
-                systemImage="tray"
-                title="没有匹配的模型选项"
-                message={
-                  agent.availableOptions.length === 0
-                    ? "该 Agent 当前未向 Magpie 暴露可切换的模型列表。"
-                    : "换个关键词试试。"
-                }
-                paletteId={settings.palette}
-              />
-            </GlassCard>
-          ) : (
-            groups.map(([groupName, options]) => (
-              <GlassCard key={groupName} paletteId={settings.palette} padding={Space.cardPad} spacing={4}>
-                <Text
-                  font={Type.caption}
-                  fontWeight="semibold"
-                  foregroundStyle={theme.inkMuted}
-                  padding={{ bottom: 6 }}
-                >
-                  {groupName}
-                </Text>
-                <VStack alignment="leading" spacing={0} frame={{ maxWidth: "infinity" }}>
-                  {options.map((opt, idx) => {
-                    const isCurrent = opt.value === agent.currentModelValue
-                    return (
-                      <VStack key={`${opt.value}-${idx}`} alignment="leading" spacing={0} frame={{ maxWidth: "infinity" }}>
-                        <Button
-                          buttonStyle="plain"
-                          disabled={props.saving}
-                          action={() => {
-                            hapticLight()
-                            props.onSelect(agent, opt)
-                          }}
+        {groups.length === 0 ? (
+          <Section>
+            <QuietEmptyState
+              systemImage="tray"
+              title="没有匹配的模型"
+              message={agent.availableOptions.length === 0 ? "该 Agent 当前未暴露可切换的模型列表。" : "换个关键词试试。"}
+            />
+          </Section>
+        ) : (
+          groups.map(([groupName, options]) => (
+            <Section key={groupName} header={<Text>{groupName}</Text>}>
+              {options.map((opt, idx) => {
+                const isCurrent = opt.value === agent.currentModelValue
+                return (
+                  <Button
+                    key={`${opt.value}-${idx}`}
+                    buttonStyle="plain"
+                    disabled={props.saving || isCurrent}
+                    action={() => {
+                      hapticLight()
+                      props.onSelect(agent, opt)
+                    }}
+                  >
+                    <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
+                      <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                        <Text
+                          font={Type.subhead}
+                          fontWeight={isCurrent ? "semibold" : "medium"}
+                          foregroundStyle={isCurrent ? SystemTint.accent : "label"}
+                          lineLimit={1}
                         >
-                          <HStack
-                            alignment="center"
-                            spacing={10}
-                            padding={{ vertical: 11 }}
-                            frame={{ maxWidth: "infinity" }}
-                          >
-                            <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity" }}>
-                              <Text
-                                font={Type.title}
-                                fontWeight={isCurrent ? "semibold" : "medium"}
-                                foregroundStyle={isCurrent ? theme.accent : theme.inkPrimary}
-                                lineLimit={1}
-                              >
-                                {opt.label || shortModelName(opt.value)}
-                              </Text>
-                              {opt.note ? (
-                                <Text font={Type.caption} foregroundStyle={theme.inkMuted} lineLimit={1}>
-                                  {opt.note}
-                                </Text>
-                              ) : null}
-                            </VStack>
-                            <Spacer />
-                            {isCurrent ? (
-                              <Text
-                                font={Type.micro}
-                                fontWeight="semibold"
-                                foregroundStyle={theme.accent}
-                                padding={{ horizontal: 8, vertical: 3 }}
-                                background={<Capsule fill={theme.accentSoft} />}
-                                lineLimit={1}
-                                fixedSize={{ horizontal: true, vertical: false }}
-                                layoutPriority={1}
-                              >
-                                当前
-                              </Text>
-                            ) : (
-                              <Image systemName="chevron.right" font={11} foregroundStyle={theme.inkMuted} />
-                            )}
-                          </HStack>
-                        </Button>
-                        {idx < options.length - 1 ? <Hairline paletteId={settings.palette} /> : null}
+                          {opt.label || shortModelName(opt.value)}
+                        </Text>
+                        {opt.note ? (
+                          <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={1}>
+                            {opt.note}
+                          </Text>
+                        ) : null}
                       </VStack>
-                    )
-                  })}
-                </VStack>
-              </GlassCard>
-            ))
-          )}
-        </VStack>
-      </ScrollView>
+                      <Spacer />
+                      {isCurrent ? (
+                        <Text
+                          font={Type.micro}
+                          fontWeight="semibold"
+                          foregroundStyle={SystemTint.accent}
+                          padding={{ horizontal: 8, vertical: 3 }}
+                          background={<Capsule fill={SystemTint.badgeBg} />}
+                        >
+                          当前
+                        </Text>
+                      ) : (
+                        <Image systemName="chevron.right" font={11} foregroundStyle="secondaryLabel" />
+                      )}
+                    </HStack>
+                  </Button>
+                )
+              })}
+            </Section>
+          ))
+        )}
+
+        {filtered.length > limit ? (
+          <Section>
+            <Button
+              title={`显示更多（还剩 ${filtered.length - limit} 项）`}
+              systemImage="chevron.down"
+              action={() => setLimit((c) => c + 28)}
+            />
+          </Section>
+        ) : null}
+      </List>
     </NavigationStack>
   )
 }
