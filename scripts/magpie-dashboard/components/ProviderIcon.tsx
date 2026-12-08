@@ -13,6 +13,7 @@ import {
 } from "scripting"
 import type { MagpieConnectionConfig } from "../models/types"
 import { MagpieRemoteClient } from "../services/magpie_client"
+import { BUNDLED_ICONS_B64 } from "../utils/bundled_icons"
 
 const EXACT_ICON_MAP: Record<string, string> = {
   magpie: "magpie",
@@ -222,6 +223,12 @@ export function getProviderUIImage(id?: string, icon?: string): UIImage | null {
           image = UIImage.fromFile(iconPath) ?? null
         }
       } catch {}
+      if (!image && Object.hasOwn(BUNDLED_ICONS_B64, asset)) {
+        try {
+          const data = Data.fromBase64String(BUNDLED_ICONS_B64[asset])
+          if (data) image = UIImage.fromData(data) ?? null
+        } catch {}
+      }
       uiImageCache.set(asset, image)
     }
     const bundled = uiImageCache.get(asset) ?? null

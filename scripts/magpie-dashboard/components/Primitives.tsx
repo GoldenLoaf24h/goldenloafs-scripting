@@ -138,7 +138,7 @@ export function StatTile(props: {
       alignment="leading"
       spacing={4}
       padding={{ horizontal: 12, vertical: 10 }}
-      frame={{ maxWidth: "infinity", alignment: "leading" }}
+      frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}
       background={<RoundedRectangle cornerRadius={Radius.inner} style="continuous" fill={SystemTint.surface} />}
     >
       <HStack spacing={5} alignment="center">
