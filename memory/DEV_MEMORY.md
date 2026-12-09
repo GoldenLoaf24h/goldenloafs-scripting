@@ -42,14 +42,15 @@
   - **冷启动骨架屏（`DashboardSkeletonView`）**：仅在无磁盘缓存的首次冷启动时展示带 `Motion.energyPulse()` 呼吸透明度的玻璃骨架占位。
 
 ### 2.5 性能优化与功耗控制红线（v6.2.0 再降 50%+ 开销）
-- **0ms 磁盘 SWR 冷启动秒开 & 小组件自动同步**：`utils/storage.ts` 新增 `loadOverviewCache` / `saveOverviewCache`（裁剪 `series`/`models`/`days`、12 小时 TTL），冷启动 0ms 瞬时渲染首屏，同时在后台静默拉新；每当 `overview`（`period === "today"`）拿到新鲜数据时自动调用 `saveWidgetSnapshot(buildWidgetPayload(...))` 刷新桌面小组件缓存。
+- **0ms 磁盘 SWR 冷启动秒开 & 小组件自动同步**：`utils/storage.ts` 新增 `loadOverviewCache` / `saveOverviewCache`（裁剪 `series`/`models`/`days`、12 小时 TTL），冷启动 0ms 瞬时渲染首屏，同时在后台静默拉新；每当 `overview`（`period === "today"`）拿到新鲜数据时自动调用 `saveWidgetSnapshot(buildWidgetPayload(...))` 刷新桌面小组件缓存，并通过 `lastWidgetSig` 签名去重在数据/末柱变化时触发 `requestWidgetReload(800)` 自动重载小组件时间线（v6.2.2）。
 - **消除后台预热依赖循环（v6.2.0 关键 Bug 修复）**：`DashboardRootView` 后台预热 `useEffect` 严禁将 `readings` 放入依赖数组（此前会导致每次切片返回就中止并重建定时器风暴）；改用 `prefetchedKeys` `useRef<Set<string>>` + `overviewSettled` 布尔锁，并将预热阶梯压缩至 `60ms / 140ms / 240ms / 380ms`（含异步 `heatmap`）。
 - **将 `/api/heatmap` 移出总览关键路径**：`DashboardReader` 拆分独立 `"heatmap"` 懒加载 scope，总览首屏不再等待历史热力图，缓存命中时自动附带；同时提高长周期切片 TTL（`usage` 25s、`providers` 90s、`quotas` 120s、`savings` 90s）提升 O(1) `minExpiry` 全热命中率。
 - **O(1) 零分配全热缓存快路径 & 合并定时器**：`lastScopeSnapshot` 维护 `minExpiry` 直接返回原引用；`LiveRouteTopologyFlow` 单时钟 3 相位脉冲，**空闲时彻底停表（零唤醒）**；结构签名无变化时返回同一对象引用（`===`）。
 - **副作用隔离**：`setReducedMotion`、`setIconRemoteConnection` 必须放在 `useEffect` 内，禁止写在组件渲染体中。
 
-### 2.6 主页与桌面/锁屏小组件核心指标规范（v6.2.1 Token 首位偏好）
+### 2.6 主页与桌面/锁屏小组件核心指标与柱状图同步规范（v6.2.1–v6.2.2）
 - **核心三指标与首位层级**：用户明确要求 **消耗 Token 置首位主视觉**，费用与缓存率置于次级玻璃遥测条——主页 Hero 仪表舱、三端桌面小组件（Small/Medium/Large）及锁屏矩形小组件（`AccessoryRectangularWidget`）必须统一遵循「**首位：消耗 Token（配入/出拆解胶囊）→ 玻璃遥测条：今日费用（配已省/均费）+ 缓存率**」。
+- **脉冲柱状图 100% 同步（v6.2.2）**：`WidgetViews.tsx` 中的 `SmartMiniPulseBars` 与主页 `HeroSparkBars` 必须保持完全一致的 **12 根切片算法与视觉参数**（`series.slice(-12)`、`cornerRadius={2.5}`、峰值阈值 `ratio >= 0.7`、透明度 `1 / 0.52 / 0.36`、空值 `3.5pt` 与活跃值 `Math.max(5, Math.round(ratio * height))`）；三端小组件分别采用 `SmallWidget` `height={32}`、`MediumWidget` `height={22}`、`LargeWidget` `height={34}`，避免矮槽把中等柱压成齐平色块。
 - `WidgetSnapshotPayload` 新增可选字段 `todayTotalTokens?`、`todayCacheReadTokens?`、`todayInputTokens?`、`todayOutputTokens?`（保持可选以向后兼容旧缓存）。
 - `SmallWidget` 禁止顶栏下方无约束 `<Spacer />` 留白；采用「顶栏状态 + 今日消耗 Token 与入/出胶囊 + `SmartMiniPulseBars` + 底部费用/缓存率玻璃条」紧凑四段布局。
 

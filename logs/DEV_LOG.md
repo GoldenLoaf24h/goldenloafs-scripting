@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-09 — 发布 Magpie Dashboard v6.2.2（小组件脉冲柱状图与主页 Hero 100% 同步 + 自动重载）
+
+### 问题截图比对与根因定位
+- **用户实机对比反馈**：小号桌面小组件的脉冲柱状图与总览主页 Hero 右侧的脉冲柱状图形态不一致——主页呈现清晰的 12 根高低错落波形（左侧有起势柱、随后高绿峰、再逐级回落），而小号小组件左侧柱子缺失，且高绿峰后面的中等柱全被压成同样高度的扁平紫块。
+- **3 处根因**：
+  1. **柱数切片不一致**：主页 `HeroSparkBars` 固定截取 `series.slice(-12)`，而小组件 `SmallWidget` 传 `barCount={10}`、`MediumWidget` 传 `barCount={9}`，导致左侧 2–3 个时间桶被直接截断。
+  2. **高度压缩导致中柱等高**：`SmallWidget` 给柱图仅留了 `height={17}`（上方留白较大），同时 `SmartMiniPulseBars` 对所有非空柱施加 `Math.max(6, ...)` 最小高度下限，把 10%–35% 区间的柱子全部锁死在 `6pt` 平齐色块。
+  3. **缺少自动重载触发**：`DashboardRootView.tsx` 在今日总览刷新时只写了 `saveWidgetSnapshot`，未触发 `requestWidgetReload`，导致主页刷新后小组件仍停留在旧快照波形。
+
+### 修复与验证
+1. `widgets/WidgetViews.tsx`：重写 `SmartMiniPulseBars`，与 `HeroSparkBars` 100% 对齐为 **12 根**切片算法、`cornerRadius={2.5}`、峰值阈值 `ratio >= 0.7`、三档透明度 `1 / 0.52 / 0.36` 及 `val <= 0 ? 3.5 : Math.max(5, Math.round(ratio * height))` 高度曲线；三端统一 `barCount={12}` 并合理扩展高度（`SmallWidget` `32pt`、`MediumWidget` `22pt`、`LargeWidget` `34pt`）。
+2. `components/DashboardRootView.tsx`：新增 `lastWidgetSig` Ref，比对 `todayCalls / todayTotalTokens / todayCostUsd / lastBar` 签名，有变化时自动触发防抖 `requestWidgetReload(800)`。
+3. 静态括号校验通过，提交 `62d413b` 推送至 `main`，确认 GitHub Actions 自动打包 `d5a9faa` 落地，同步云端知识库。
+
+---
+
 ## 2026-12-09 — 发布 Magpie Dashboard v6.2.1（主页与小组件全面对调费用与 Token 位置，消耗 Token 置首位）
 
 ### 需求与适配细节
@@ -123,7 +139,7 @@
 
 ## 后续 Backlog（v6.3+ 规划）
 
-- [ ] **真机手感微调**：在真机实测 v6.2.1 的 Token 首位视觉层次、三端小组件密度、0ms 磁盘 SWR 秒开与 16ms 动效手感。
+- [ ] **真机手感微调**：在真机实测 v6.2.2 的 Token 首位视觉层次、主页与小组件 12 根柱状图同步波形、0ms 磁盘 SWR 秒开与 16ms 动效手感。
 - [ ] **清理 v5 历史残留未使用组件**：清理 `Badges.tsx`、`GlassSurface.tsx`、`InsightsTab.tsx`、`SegmentedControl.tsx`、`States.tsx` 等 v5 遗留未引用文件，进一步缩小 `.scripting` 包体积。
 - [ ] **iOS 26 Liquid Glass 增强**：参考 `docs/scripting-ui-motion-guide.md`，在支持 iOS 26+ 的设备上为顶部指挥舱与悬浮状态胶囊按需启用 `glassEffect` + `UIGlass.regular().interactive(true)`。
 - [ ] **多脚本 CI 泛化**：后续若新增第二个 Scripting 脚本，将 `.github/workflows/pack-magpie.yml` 升级为遍历 `scripts/*` 的矩阵/通用自动打包工作流。

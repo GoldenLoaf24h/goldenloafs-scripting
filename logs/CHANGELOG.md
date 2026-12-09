@@ -2,6 +2,18 @@
 
 ---
 
+## v6.2.2 — 2026-12-09
+> 提交：`62d413b`｜自动打包：`d5a9faa`
+
+### 小组件脉冲柱状图与主页 100% 同步
+- **统一 12 根柱状图算法与视觉比例（`widgets/WidgetViews.tsx`）**：
+  - 将 `SmartMiniPulseBars` 与总览主页 `HeroSparkBars` 完全对齐：统一采用末尾 **12 根**时间桶（`series.slice(-12)`）、`cornerRadius={2.5}`、峰值判定阈值 `ratio >= 0.7`、三档透明度 `1 / 0.52 / 0.36` 以及与主页一致的高度映射（空值 `3.5pt`，非空 `Math.max(5, Math.round(ratio * height))`），消除此前 `SmallWidget`（10 根、`height={17}`）与 `MediumWidget`（9 根、`height={15}`）切掉左侧 2–3 根柱子且中等柱被压平为等高方块的问题。
+  - 提升小组件柱图纵向空间利用率：`SmallWidget` 调整为 `height={32}`、`MediumWidget` 为 `height={22}`、`LargeWidget` 为 `height={34}`，与主页波形起伏比例一致。
+- **主页刷新自动同步小组件时间线（`components/DashboardRootView.tsx`）**：
+  - 新增 `lastWidgetSig` 签名去重：每当今日总览快照刷新且调用数、Token、费用或最新时间桶柱值发生变化时，在写入快照后自动调用防抖 `requestWidgetReload(800)`，无需手动点击小组件刷新按钮即可同步最新波形。
+
+---
+
 ## v6.2.1 — 2026-12-09
 > 提交：`5ab4d30`｜自动打包：`a4edd9a`
 
