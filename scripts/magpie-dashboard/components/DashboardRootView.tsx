@@ -129,6 +129,7 @@ export function DashboardRootView({
   const action = useRef<AbortController | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const alive = useRef(true)
+  const lastWidgetSig = useRef("")
 
   const detailNeedsTrace =
     topDetail?.kind === "liveRouting" ||
@@ -312,7 +313,14 @@ export function DashboardRootView({
         if (!primary && scope === "overview" && latest.current.connection) {
           saveOverviewCache(latest.current.connection.baseUrl, next)
           if (next.period === "today") {
-            saveWidgetSnapshot(buildWidgetPayload(next, latest.current.settings))
+            const payload = buildWidgetPayload(next, latest.current.settings)
+            saveWidgetSnapshot(payload)
+            const lastBar = payload.todaySeries[payload.todaySeries.length - 1]
+            const sig = `${payload.todayCalls}:${payload.todayTotalTokens ?? 0}:${payload.todayCostUsd.toFixed(4)}:${lastBar?.label ?? ""}:${lastBar?.calls ?? 0}`
+            if (lastWidgetSig.current !== sig) {
+              lastWidgetSig.current = sig
+              requestWidgetReload(800)
+            }
           }
         }
       }

@@ -98,8 +98,8 @@ function WidgetQuotaBar({ fraction, color, height = 4.5 }: { fraction: number; c
 
 function SmartMiniPulseBars({
   series,
-  height = 22,
-  barCount = 10,
+  height = 30,
+  barCount = 12,
   positive = false,
 }: {
   series: Array<{ label: string; calls: number }>
@@ -107,30 +107,28 @@ function SmartMiniPulseBars({
   barCount?: number
   positive?: boolean
 }) {
-  const nonEmpty = series.filter((b) => Number(b.calls || 0) > 0)
-  const base = nonEmpty.length >= 4 ? series.slice(-barCount) : series.slice(-barCount)
+  const slice = series.slice(-barCount).map((b) => Math.max(0, Number(b.calls) || 0))
   const padded =
-    base.length < barCount
-      ? [...Array.from({ length: barCount - base.length }, (_, i) => ({ label: `p-${i}`, calls: 0 })), ...base]
-      : base
-  const maxVal = Math.max(1, ...padded.map((b) => Number(b.calls || 0)))
+    slice.length < barCount
+      ? [...Array.from({ length: barCount - slice.length }, () => 0), ...slice]
+      : slice
+  const maxVal = Math.max(1, ...padded)
   const peakColor = positive ? SystemTint.good : SystemTint.accent
 
   return (
     <HStack alignment="bottom" spacing={3} frame={{ maxWidth: "infinity", height }}>
-      {padded.map((b, idx) => {
-        const val = Number(b.calls || 0)
+      {padded.map((val, idx) => {
         const ratio = val / maxVal
-        const h = val <= 0 ? 3.5 : Math.max(6, Math.round(ratio * height))
-        const isPeak = val > 0 && ratio >= 0.68
+        const h = val <= 0 ? 3.5 : Math.max(5, Math.round(ratio * height))
+        const isPeak = val > 0 && ratio >= 0.7
         const isActive = val > 0
         return (
           <RoundedRectangle
-            key={`${b.label}-${idx}`}
-            cornerRadius={2}
+            key={idx}
+            cornerRadius={2.5}
             style="continuous"
             fill={isPeak ? peakColor : isActive ? SystemTint.accent : SystemTint.track}
-            opacity={isPeak ? 1 : isActive ? 0.48 : 0.45}
+            opacity={isPeak ? 1 : isActive ? 0.52 : 0.36}
             frame={{ maxWidth: "infinity", height: h }}
             widgetAccentable={isPeak}
           />
@@ -265,7 +263,7 @@ function SmallWidget({ payload }: { payload: WidgetSnapshotPayload }) {
 
       <Spacer minLength={0} />
 
-      <SmartMiniPulseBars series={payload.todaySeries} height={17} barCount={10} positive={payload.todaySavedUsd > 0} />
+      <SmartMiniPulseBars series={payload.todaySeries} height={32} barCount={12} positive={payload.todaySavedUsd > 0} />
 
       {/* 底部核心双指标：今日费用 + 缓存率 */}
       <HStack
@@ -346,7 +344,7 @@ function MediumWidget({ payload }: { payload: WidgetSnapshotPayload }) {
           </HStack>
         ) : null}
 
-        <SmartMiniPulseBars series={payload.todaySeries} height={15} barCount={9} positive={payload.todaySavedUsd > 0} />
+        <SmartMiniPulseBars series={payload.todaySeries} height={22} barCount={12} positive={payload.todaySavedUsd > 0} />
 
         <Spacer minLength={0} />
 
@@ -455,7 +453,7 @@ function LargeWidget({ payload }: { payload: WidgetSnapshotPayload }) {
         </VStack>
         <Spacer />
         <VStack frame={{ width: 112 }}>
-          <SmartMiniPulseBars series={payload.todaySeries} height={30} barCount={12} positive={payload.todaySavedUsd > 0} />
+          <SmartMiniPulseBars series={payload.todaySeries} height={34} barCount={12} positive={payload.todaySavedUsd > 0} />
         </VStack>
       </HStack>
 
