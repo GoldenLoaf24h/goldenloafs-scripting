@@ -24,7 +24,7 @@
   "entry": "index.tsx",
   "localizedDescriptions": {
     "zh": "Magpie 远程监控与管控看板：修复抽屉进入详情白屏闪退、多级层级返回、全入口双向 Hero-Zoom 与三端小组件重构",
-    "zh-Hant": "Magpie 遠端監控與管控看板：全入口雙向 Hero-Zoom 動效、提供商歸類可展開卡片、自訂額度排序、Token 光譜與 28 天熱力矩陣、波次調度 200%+ 效能最佳化",
+    "zh-Hant": "Magpie 遠端監控與管控看板：修復抽屜進入詳情白屏閃退、多級層級返回、全入口雙向 Hero-Zoom 與三端小元件重構",
     "en": "Native iOS Magpie telemetry with crash-free drawer navigation, multi-level back stack, Hero-Zoom portals, and redesigned widgets"
   }
 }
