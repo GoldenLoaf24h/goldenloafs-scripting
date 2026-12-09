@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-09 — 发布 Magpie Dashboard v6.2.0（主页与小组件 Token/缓存率/费用升级 · 全量性能审查与隐蔽 Bug 清零）
+
+### 全仓性能与隐藏 Bug 审计发现
+1. **后台预热 `useEffect` 依赖循环风暴（`DashboardRootView.tsx`）**：原预热 `useEffect` 依赖数组包含 `readings`，而预热成功回调又会 `setReadings`，导致每次切片加载都会触发上一轮预热 `AbortController` 被中止并重新创建定时器。修复为 `prefetchedKeys` `useRef<Set<string>>` + `overviewSettled` 布尔状态，预热阶梯收紧为 `60ms / 140ms / 240ms / 380ms`。
+2. **冷启动纯网络等待 & 小组件滞后（`utils/storage.ts` + `DashboardRootView.tsx`）**：新增持久化磁盘 SWR 总览缓存（`loadOverviewCache` / `saveOverviewCache`，裁剪 `series`/`models`/`days`，12 小时有效期），二次打开直接 0ms 渲染首屏；同时在 `overview`（`today`）数据刷新完成后自动回写小组件快照（`saveWidgetSnapshot(buildWidgetPayload(...))`）。
+3. **首页 Hero 重型 SwiftUI `<Chart>` 桥接开销（`OverviewTab.tsx` + `Primitives.tsx`）**：将总览 Hero 右侧 `<Chart><AreaChart/><LineChart/></Chart>` 替换为零桥接开销的纯 SwiftUI `HeroSparkBars`（12 根连续圆角柱 + 16ms 弹性生长）。
+4. **`/api/heatmap` 阻塞总览关键路径（`services/snapshot.ts`）**：拆分独立 `"heatmap"` 懒加载 scope，首屏不再等待 365 天热力图，缓存命中时自动附带；同时上调切片 TTL 提升 O(1) `minExpiry` 全热命中率。
+5. **排序/重渲染重复注册入场计时器（`Primitives.tsx`）**：为 `ProgressRing`、`QuotaProgressBar`、`AnimatedBarColumn`、`AnimatedChartReveal`、`HeroSparkBars` 的 `useEffect` 增加 `if (revealed) return` 短路保护。
+6. **16ms ProMotion 波次与弹性动效打磨（`utils/motion.ts`）**：`scheduleReveal` 量化步长从 40ms（上限 352ms）压至 16ms（上限 128ms），全面收紧 `Motion` 各弹簧曲线响应时间。
+
+### 主页与小组件 UI 升级
+- **总览主页 Hero 仪表舱（`OverviewTab.tsx`）**：主金额与省钱胶囊下方新增**三联玻璃遥测底座**——**消耗 Token**（总计 + 输出）｜**缓存率**（自适应健康色 + 3pt 动态进度条）｜**调用次数**（次数 + 首字延迟），全字段支持 `numericText` 滚动过渡。
+- **三端桌面 & 锁屏小组件（`WidgetViews.tsx`）**：`WidgetSnapshotPayload` 扩展 `todayTotalTokens?`、`todayCacheReadTokens?`、`todayInputTokens?`、`todayOutputTokens?`；`SmallWidget`、`MediumWidget`、`LargeWidget` 与 `AccessoryRectangularWidget` 全面呈现今日费用、消耗 Token 与缓存率。
+
+### 验证与发布
+- 推送前逐文件静态校验并及时拦截修复 `utils/storage.ts` 缺失 `UsagePeriod` 导入与 `OVERVIEW_CACHE_KEY` 常量声明；确认全项目 `navigationDestination` 仅保留根列表 1 处（零嵌套）。
+- 分 2 批推送至 `main`：`5971eca`（底层模型/缓存/动效/图元/快照）与 `64cfc45`（主页/小组件/根容器/清单）；14 秒内验证 GitHub Actions 自动打包落地 `4755bd5`；同步更新云端知识库与 AI 长期记忆。
+
+---
+
 ## 2026-12-09 — 发布 Magpie Dashboard v6.1.3（录屏定位真因：消除嵌套 `navigationDestination`，改用原生 Sheet 层级下钻）
 
 ### 录屏复盘与真正根因锁定
@@ -90,9 +110,10 @@
 
 ---
 
-## 后续 Backlog（v6.2+ 规划）
+## 后续 Backlog（v6.3+ 规划）
 
-- [ ] **真机手感微调**：在真机实测 v6.1.3 后，验证门户内 Sheet 下钻流畅度、小组件（Small/Medium/Large）各尺寸密度与层级返回手感。
+- [ ] **真机手感微调**：在真机实测 v6.2.0 的主页三联玻璃遥测底座、三端小组件 Token/缓存率密度、0ms 磁盘 SWR 秒开与 16ms 动效手感。
+- [ ] **清理 v5 历史残留未使用组件**：清理 `Badges.tsx`、`GlassSurface.tsx`、`InsightsTab.tsx`、`SegmentedControl.tsx`、`States.tsx` 等 v5 遗留未引用文件，进一步缩小 `.scripting` 包体积。
 - [ ] **iOS 26 Liquid Glass 增强**：参考 `docs/scripting-ui-motion-guide.md`，在支持 iOS 26+ 的设备上为顶部指挥舱与悬浮状态胶囊按需启用 `glassEffect` + `UIGlass.regular().interactive(true)`。
 - [ ] **多脚本 CI 泛化**：后续若新增第二个 Scripting 脚本，将 `.github/workflows/pack-magpie.yml` 升级为遍历 `scripts/*` 的矩阵/通用自动打包工作流。
 - [ ] **实时活动（Live Activity）探索**：评估利用 Scripting `live_activity` API 在灵动岛实时展示长耗时流式请求的当前跳数与耗时。

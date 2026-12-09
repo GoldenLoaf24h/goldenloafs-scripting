@@ -33,24 +33,25 @@
   - **所有 Level 1 → Level 2 及 Level 2 → Level 3 门户下钻一律改用原生 `sheet`（`makeChildSheet(depth)`）**，并在 Sheet 内容外包裹 `<NavigationStack>` 与右上角 `完成` 按钮（同时支持下拉关闭）。
   - 关闭 Sheet 时严格弹出 `routeStack` 栈顶一层，**保留真正的逐级返回**，且底部门户页的滚动位置与已展开的提供商抽屉状态 100% 保留。
 
-### 2.4 图表 / 圆环 / 进度条「从无到有」入场生长与波次调度
-- **踩坑**：原生 `ProgressView` 不支持自定义弹性生长曲线；部分 Scripting 版本 `Animation` 链式 `.delay()` 兼容性不一致；首屏 20+ 个图表/条形图各自开独立 `setTimeout` 会引发频繁 React 提交风暴。
-- **验证解法**：
-  - 进度条用 GPU 合成的双层 `Capsule`（`scaleEffect={{ x: displayed, y: 1, anchor: "leading" }}`），垂直柱状图用 `RoundedRectangle` + `scaleEffect={{ x: 1, y: displayed, anchor: "bottom" }}`，原生 `Chart` 用 `AnimatedChartReveal` 包裹，Token 光谱用 `AnimatedSpectrumBar`，28 天热力图用 `ActivityHeatmapGrid`。
-  - **40ms 量化波次调度器（`scheduleReveal`）**：`utils/motion.ts` 将所有入场延迟统一量化到 40ms 波次桶（`32 + round(delayMs/40)*40`，封顶 320ms），同波次所有组件共享单个 timer 合并提交，将首屏定时器与桥接提交次数压缩 5×–8×。
-  - **冷启动骨架屏（`DashboardSkeletonView`）**：禁止冷启动时仅放一个裸 `<ProgressView />`，改用带 `Motion.energyPulse()` 呼吸透明度的玻璃骨架占位。
+### 2.4 图表 / 圆环 / 进度条「从无到有」入场生长与 16ms ProMotion 波次调度
+- **踩坑**：原生 `ProgressView` 不支持自定义弹性生长曲线；部分 Scripting 版本 `Animation` 链式 `.delay()` 兼容性不一致；首屏 20+ 个图表/条形图各自开独立 `setTimeout` 会引发频繁 React 提交风暴；若 `useEffect` 未在 `revealed` 后短路，排序切换或父级重渲染会反复重排入场定时器。
+- **验证解法（v6.2.0 升级）**：
+  - 进度条用 GPU 合成的双层 `Capsule`（`scaleEffect={{ x: displayed, y: 1, anchor: "leading" }}`），垂直柱状图用 `RoundedRectangle` + `scaleEffect={{ x: 1, y: displayed, anchor: "bottom" }}`，总览 Hero 使用零桥接开销的纯 SwiftUI `HeroSparkBars`（12 根微脉冲柱，取代重型 SwiftUI `<Chart>`），原生 `Chart` 用 `AnimatedChartReveal` 包裹，Token 光谱用 `AnimatedSpectrumBar`，28 天热力图用 `ActivityHeatmapGrid`。
+  - **16ms ProMotion 量化波次调度器（`scheduleReveal`）**：`utils/motion.ts` 将入场延迟压缩到 16ms 波次桶（`16 + round(delayMs/16)*16`，封顶 128ms），并收紧 `Motion` 弹簧曲线（`heroSpring` 0.34/0.84、`chartGrow` 0.42/0.82、`tactile` 0.20/0.78、`metricRoll` 0.26s）。
+  - **入场短路保护**：`ProgressRing`、`QuotaProgressBar`、`AnimatedBarColumn`、`AnimatedChartReveal`、`HeroSparkBars` 在 `useEffect` 首行执行 `if (revealed) return`，彻底杜绝排序/刷新的重复计时器开销。
+  - **冷启动骨架屏（`DashboardSkeletonView`）**：仅在无磁盘缓存的首次冷启动时展示带 `Motion.energyPulse()` 呼吸透明度的玻璃骨架占位。
 
-### 2.5 性能优化与功耗控制红线（v6.0.0+ 达成 200%+ 性能跃升）
-- **O(1) 零分配全热缓存快路径**：`DashboardReader.read()` 在 `lastScopeSnapshot` 上维护 `minExpiry`；当所有切片均未过期时直接返回缓存对象引用，零对象分配、零签名重算；`peek()` 直接 `O(1)` 命中 `lastScopeSnapshot.get(scopeKey)`。
-- **交错后台预热**：总览加载稳定后，在 `220ms` / `480ms` / `740ms` 依次后台预热 `trace`、`control`、`health` 缓存（命中 `minExpiry` 时零开销），使全部 4 个 Bento 门户点击均实现 0ms 直出。
-- **合并定时器**：禁止同屏多子组件各自开 `setInterval`。`LiveRouteTopologyFlow` 单时钟 3 相位脉冲，**空闲时彻底停表（零唤醒）**。
-- **结构签名短路**：轮询计算各接口轻量签名（如 `traceSignature`），数据无实质变化时直接返回**完全相同的 `DashboardSnapshot` 对象引用（`===`）**，零重绘。
-- **并发请求去重与分级 TTL**：`inflight` Map 合并重复请求；`trace` 轮询期间重型元数据（`state`/`providers` 90s、`groups` 180s）长缓存，2s 轮询只打轻量 `/api/trace`；无流式请求自动降频至 3.5s。
+### 2.5 性能优化与功耗控制红线（v6.2.0 再降 50%+ 开销）
+- **0ms 磁盘 SWR 冷启动秒开 & 小组件自动同步**：`utils/storage.ts` 新增 `loadOverviewCache` / `saveOverviewCache`（裁剪 `series`/`models`/`days`、12 小时 TTL），冷启动 0ms 瞬时渲染首屏，同时在后台静默拉新；每当 `overview`（`period === "today"`）拿到新鲜数据时自动调用 `saveWidgetSnapshot(buildWidgetPayload(...))` 刷新桌面小组件缓存。
+- **消除后台预热依赖循环（v6.2.0 关键 Bug 修复）**：`DashboardRootView` 后台预热 `useEffect` 严禁将 `readings` 放入依赖数组（此前会导致每次切片返回就中止并重建定时器风暴）；改用 `prefetchedKeys` `useRef<Set<string>>` + `overviewSettled` 布尔锁，并将预热阶梯压缩至 `60ms / 140ms / 240ms / 380ms`（含异步 `heatmap`）。
+- **将 `/api/heatmap` 移出总览关键路径**：`DashboardReader` 拆分独立 `"heatmap"` 懒加载 scope，总览首屏不再等待历史热力图，缓存命中时自动附带；同时提高长周期切片 TTL（`usage` 25s、`providers` 90s、`quotas` 120s、`savings` 90s）提升 O(1) `minExpiry` 全热命中率。
+- **O(1) 零分配全热缓存快路径 & 合并定时器**：`lastScopeSnapshot` 维护 `minExpiry` 直接返回原引用；`LiveRouteTopologyFlow` 单时钟 3 相位脉冲，**空闲时彻底停表（零唤醒）**；结构签名无变化时返回同一对象引用（`===`）。
 - **副作用隔离**：`setReducedMotion`、`setIconRemoteConnection` 必须放在 `useEffect` 内，禁止写在组件渲染体中。
 
-### 2.6 桌面小组件布局规范（WidgetViews）
-- 小组件顶部禁止在顶栏下方直接放无约束 `<Spacer />` 把核心内容压到底部，导致中上部大片空白（v6.0.0 `SmallWidget` 曾出现）。
-- `SmallWidget` 采用「顶栏并发状态 + 中上实花与 `sparkles` 省钱胶囊 + `SmartMiniPulseBars` 脉冲柱 + 底部调用/缓存/首账号余量」四段紧凑布局；`MediumWidget` 与 `LargeWidget` 统一使用 4pt 定制 `WidgetQuotaBar` 替代厚重默认 `ProgressView`。
+### 2.6 主页与桌面/锁屏小组件核心指标规范（v6.2.0）
+- **核心三指标必备**：主页 Hero 仪表舱与三端桌面小组件（Small/Medium/Large）及锁屏矩形小组件（`AccessoryRectangularWidget`）必须清晰呈现 **今日费用 + 今日消耗 Token + 缓存率**。
+- `WidgetSnapshotPayload` 新增可选字段 `todayTotalTokens?`、`todayCacheReadTokens?`、`todayInputTokens?`、`todayOutputTokens?`（保持可选以向后兼容旧缓存）。
+- `SmallWidget` 禁止顶栏下方无约束 `<Spacer />` 留白；采用「顶栏状态 + 今日费用与省钱胶囊 + `SmartMiniPulseBars` + 底部 Token/缓存率玻璃条」紧凑四段布局。
 
 ### 2.7 深浅色适配、视觉层次与数据字段核对
 - 严禁在暗黑模式下硬编码亮色背景卡片，所有表面统一使用系统语义色与 `Surface.tsx` 封装组件。

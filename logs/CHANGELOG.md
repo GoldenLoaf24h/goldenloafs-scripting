@@ -2,6 +2,26 @@
 
 ---
 
+## v6.2.0 — 2026-12-09
+> 提交：`5971eca`（Batch 1/2）、`64cfc45`（Batch 2/2）｜自动打包：`4755bd5`
+
+### 看板主页与小组件核心升级
+- **总览主页 Hero 仪表舱重构（`OverviewTab.tsx`、`Primitives.tsx`）**：
+  - 在「今日费用 + 省钱胶囊」下方新增**三联玻璃遥测底座**：清晰并排呈现 **消耗 Token**（总 Token + 输出 Token）、**缓存率**（自适应健康色 + 3pt 动态进度条）与 **调用次数**（次数 + 平均首字耗时），全部接入 `numericText` 滚动数字过渡。
+  - 将 Hero 右侧重型 SwiftUI `<Chart>` 替换为零桥接开销的纯 SwiftUI **`HeroSparkBars`**（12 根连续圆角微脉冲柱 + 16ms 波次弹簧生长）。
+- **三端桌面与锁屏小组件全面升级（`widgets/WidgetViews.tsx`、`models/types.ts`、`services/snapshot.ts`）**：
+  - `WidgetSnapshotPayload` 扩展 `todayTotalTokens?`、`todayCacheReadTokens?`、`todayInputTokens?`、`todayOutputTokens?`（向后兼容旧缓存）。
+  - `SmallWidget` 与 `MediumWidget` 底部升级为高密度玻璃遥测条，一眼直览 **今日费用 + 消耗 Token + 缓存率**；`LargeWidget` 新增三联核心指标带（消耗 Token · 缓存率 · 调用与首字）；锁屏 `AccessoryRectangularWidget` 同步展示费用、消耗 Token、缓存率与余量。
+
+### 深度性能审查、隐藏 Bug 修复与 120Hz 动效打磨
+- **修复后台预热 `useEffect` 依赖循环风暴（`DashboardRootView.tsx`）**：移除 `readings` 依赖，改用 `prefetchedKeys` Ref + `overviewSettled` 布尔锁，彻底消除每次切片加载时反复中止与重建预热定时器的隐蔽开销，并将静默预热阶梯压缩至 `60ms / 140ms / 240ms / 380ms`。
+- **0ms 磁盘 SWR 冷启动秒开 & 小组件自动保鲜（`utils/storage.ts`、`DashboardRootView.tsx`）**：新增轻量持久化总览缓存（`loadOverviewCache` / `saveOverviewCache`，裁剪序列/模型、12h TTL），再次打开看板 0ms 瞬时渲染首屏；每次今日总览刷新完成自动回写最新小组件快照。
+- **关键路径瘦身（`services/snapshot.ts`）**：将 `/api/heatmap` 从 `overview` 首屏关键路径拆离为独立 `"heatmap"` 懒加载切片（有缓存时自动合并）；提升各切片 TTL（`usage` 25s、`providers` 90s、`quotas` 120s、`savings` 90s）以最大化 O(1) `minExpiry` 全热命中率。
+- **修复排序/重渲染重复调度定时器 Bug（`Primitives.tsx`）**：为 `ProgressRing`、`QuotaProgressBar`、`AnimatedBarColumn`、`AnimatedChartReveal`、`HeroSparkBars` 补全 `if (revealed) return` 短路保护。
+- **16ms ProMotion 极速动效曲线（`utils/motion.ts`）**：`scheduleReveal` 波次桶由 40ms（上限 352ms）压缩为 16ms（上限 128ms），全面调校 `heroSpring`（0.34/0.84）、`chartGrow`（0.42/0.82）、`fluidProgress`（0.36/0.84）、`disclosure`（0.28/0.82）、`tactile`（0.20/0.78）与 `metricRoll`（0.26s）。
+
+---
+
 ## v6.1.3 — 2026-12-09
 > 提交：`2182a62`｜自动打包：`df94d95`
 
