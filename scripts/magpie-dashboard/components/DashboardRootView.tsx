@@ -8,7 +8,6 @@ import {
   Menu,
   Navigation,
   NavigationStack,
-  ProgressView,
   Script,
   Section,
   Tab,
@@ -65,7 +64,7 @@ import {
 } from "./DetailViews"
 import { HealthTab } from "./HealthTab"
 import { OverviewTab } from "./OverviewTab"
-import { InlineBanner } from "./Primitives"
+import { DashboardSkeletonView, InlineBanner } from "./Primitives"
 import { setIconRemoteConnection } from "./ProviderIcon"
 import { QuotaDetailSheet } from "./QuotaDetailSheet"
 import { QuotasTab } from "./QuotasTab"
@@ -77,7 +76,7 @@ type Namespace = NonNullable<CommonViewProps["matchedTransitionSource"]>["namesp
 type Notice = { ok: boolean; text: string; after?: () => void }
 type SavedReading = { reader: DashboardReader; data?: DashboardSnapshot; error?: string }
 
-type DetailRoute =
+type DetailRouteItem =
   | { kind: "quota"; key: string; source: string }
   | { kind: "analytics"; source: string }
   | { kind: "liveRouting"; source: string }
@@ -90,7 +89,6 @@ type DetailRoute =
   | { kind: "trace"; trace: NormalizedTraceItem; source: string }
   | { kind: "pool"; trace: NormalizedTraceItem; source: string }
   | { kind: "stream"; source: string }
-  | null
 
 const TAB_META = [
   { id: 0 as RootTabIndex, title: "总览", navTitle: "Magpie 看板", icon: "chart.bar.doc.horizontal.fill" },
@@ -113,7 +111,9 @@ export function DashboardRootView({
   const [connection, setConnection] = useState(loadConnectionConfig)
   const [readings, setReadings] = useState<Record<string, SavedReading>>({})
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [detail, setDetail] = useState<DetailRoute>(null)
+  const [routeStack, setRouteStack] = useState<DetailRouteItem[]>([])
+  const pushRoute = (item: DetailRouteItem) => setRouteStack((prev) => [...prev.slice(0, 2), item])
+  const topDetail = routeStack.length > 0 ? routeStack[routeStack.length - 1] : null
   const [notice, setNotice] = useState<Notice | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; message: string }>>({})
@@ -127,18 +127,18 @@ export function DashboardRootView({
   const alive = useRef(true)
 
   const detailNeedsTrace =
-    detail?.kind === "liveRouting" ||
-    detail?.kind === "trace" ||
-    detail?.kind === "pool" ||
-    detail?.kind === "stream"
+    topDetail?.kind === "liveRouting" ||
+    topDetail?.kind === "trace" ||
+    topDetail?.kind === "pool" ||
+    topDetail?.kind === "stream"
 
   const scope: DashboardScope = detailNeedsTrace
     ? "trace"
-    : detail?.kind === "quotasPortal"
+    : topDetail?.kind === "quotasPortal"
       ? "quotas"
-      : detail?.kind === "controlPortal" || detail?.kind === "provider" || detail?.kind === "group"
+      : topDetail?.kind === "controlPortal" || topDetail?.kind === "provider" || topDetail?.kind === "group"
         ? "control"
-        : detail?.kind === "healthPortal" || detail?.kind === "mcp"
+        : topDetail?.kind === "healthPortal" || topDetail?.kind === "mcp"
           ? "health"
           : activeTab === 0
             ? "overview"
@@ -223,28 +223,38 @@ export function DashboardRootView({
     }
   }, [])
 
-  // Background silent warm-prefetch of trace once Overview settles so Hero-Zoom opens at 0ms
+  // Staggered silent warm-prefetch of trace/control/health once Overview settles so every Bento Hero-Zoom opens at 0ms
   useEffect(() => {
     if (!reader || settings.demoMode || scope !== "overview" || !current?.data) return
-    if (readings["trace"]?.reader === reader && readings["trace"]?.data) return
     const controller = new AbortController()
-    const timer = setTimeout(() => {
-      void reader
-        .read("trace", latest.current.settings, controller.signal, false)
-        .then((next) => {
-          if (controller.signal.aborted || !alive.current) return
-          setReadings((prev) => {
-            if (prev["trace"]?.reader === reader && prev["trace"]?.data === next) return prev
-            return { ...prev, trace: { reader, data: next } }
+    const timers: Array<ReturnType<typeof setTimeout>> = []
+    const plan: Array<{ targetScope: DashboardScope; key: string; delay: number }> = [
+      { targetScope: "trace", key: "trace", delay: 220 },
+      { targetScope: "control", key: "control", delay: 480 },
+      { targetScope: "health", key: `health:${settings.period}`, delay: 740 },
+    ]
+    for (const item of plan) {
+      if (readings[item.key]?.reader === reader && readings[item.key]?.data) continue
+      const t = setTimeout(() => {
+        if (controller.signal.aborted || !alive.current) return
+        void reader
+          .read(item.targetScope, latest.current.settings, controller.signal, false)
+          .then((next) => {
+            if (controller.signal.aborted || !alive.current) return
+            setReadings((prev) => {
+              if (prev[item.key]?.reader === reader && prev[item.key]?.data === next) return prev
+              return { ...prev, [item.key]: { reader, data: next } }
+            })
           })
-        })
-        .catch(() => {})
-    }, 420)
+          .catch(() => {})
+      }, item.delay)
+      timers.push(t)
+    }
     return () => {
-      clearTimeout(timer)
+      for (const t of timers) clearTimeout(t)
       controller.abort()
     }
-  }, [reader, settings.demoMode, scope, current?.data, readings])
+  }, [reader, settings.demoMode, settings.period, scope, current?.data, readings])
 
   useEffect(() => {
     let live = true
@@ -352,7 +362,7 @@ export function DashboardRootView({
     if (!saveSettings(next)) showNotice(false, "设置仅在本次运行生效。")
     if (previous.demoMode !== next.demoMode) {
       action.current?.abort()
-      setDetail(null)
+      setRouteStack([])
       setReadings({})
       clearWidgetSnapshot()
     }
@@ -376,7 +386,7 @@ export function DashboardRootView({
     action.current?.abort()
     latest.current.connection = config
     setConnection(config)
-    setDetail(null)
+    setRouteStack([])
     setReadings({})
     setTestResults({})
     clearWidgetSnapshot()
@@ -505,22 +515,19 @@ export function DashboardRootView({
 
   const activeBusy = busy ?? (current?.error ? "stale" : null)
 
-  const selectedQuota =
-    detail?.kind === "quota"
-      ? (quotasSnapshot ?? snapshot)?.quotas.find((q) => q.key === detail.key)
-      : undefined
+  function renderRouteAt(depth: number) {
+    const item = routeStack[depth]
+    if (!item) return <EmptyView />
+    const childDestination = depth < 2 ? makeDestination(depth + 1) : undefined
 
-  const detailDestination = {
-    isPresented: detail !== null,
-    onChanged: (presented: boolean) => {
-      if (!presented) setDetail(null)
-    },
-    content:
-      detail?.kind === "quota" && selectedQuota ? (
+    if (item.kind === "quota") {
+      const selectedQuota = (quotasSnapshot ?? snapshot)?.quotas.find((q) => q.key === item.key)
+      if (!selectedQuota) return <Text padding={20}>暂无额度详情</Text>
+      return (
         <QuotaDetailSheet
           key={selectedQuota.key}
           embedded={true}
-          navigationTransition={zoomTransition(detail.source)}
+          navigationTransition={zoomTransition(item.source)}
           quota={selectedQuota}
           history={(quotasSnapshot ?? snapshot)?.quotaHistory ?? []}
           settings={settings}
@@ -529,96 +536,163 @@ export function DashboardRootView({
           onRefreshSingle={(quota) => void refreshQuotas([quota], `quota:${quota.key}`)}
           onTogglePin={pinQuota}
         />
-      ) : detail?.kind === "analytics" && snapshot ? (
+      )
+    }
+
+    if (item.kind === "analytics" && snapshot) {
+      return (
         <AnalyticsDetailView
           snapshot={snapshot}
           settings={settings}
-          navigationTransition={zoomTransition(detail.source)}
+          navigationTransition={zoomTransition(item.source)}
         />
-      ) : detail?.kind === "liveRouting" && traceSnapshot ? (
+      )
+    }
+
+    if (item.kind === "liveRouting" && traceSnapshot) {
+      return (
         <LiveRoutingPortalView
           snapshot={traceSnapshot}
           settings={settings}
-          navigationTransition={zoomTransition(detail.source)}
-          onOpenTraceDetail={(t) => setDetail({ kind: "trace", trace: t, source: `portal-trace:${t.id}` })}
-          onOpenTraceStream={() => setDetail({ kind: "stream", source: "portal-stream" })}
+          zoomNamespace={zoom}
+          navigationTransition={zoomTransition(item.source)}
+          navigationDestination={childDestination}
+          onOpenTraceDetail={(t, src) => pushRoute({ kind: "trace", trace: t, source: src ?? `portal-trace:${t.id}` })}
+          onOpenTraceStream={(src) => pushRoute({ kind: "stream", source: src ?? "portal-stream" })}
         />
-      ) : detail?.kind === "quotasPortal" && quotasSnapshot ? (
+      )
+    }
+
+    if (item.kind === "quotasPortal" && quotasSnapshot) {
+      return (
         <QuotasPortalView
           snapshot={quotasSnapshot}
           settings={settings}
           busyAction={activeBusy}
-          navigationTransition={zoomTransition(detail.source)}
+          zoomNamespace={zoom}
+          navigationTransition={zoomTransition(item.source)}
+          navigationDestination={childDestination}
           onChangeSortMode={changeQuotaSort}
-          onOpenQuota={(quota, source) => setDetail({ kind: "quota", key: quota.key, source })}
+          onOpenQuota={(quota, source) => pushRoute({ kind: "quota", key: quota.key, source })}
           onTogglePin={pinQuota}
           onRefreshSingleQuota={(quota) => void refreshQuotas([quota], `quota:${quota.key}`)}
           onRefreshAllQuotas={() => void refreshQuotas(quotasSnapshot.quotas.slice(0, 8), "refresh-all-quotas")}
         />
-      ) : detail?.kind === "controlPortal" && controlSnapshot ? (
+      )
+    }
+
+    if (item.kind === "controlPortal" && controlSnapshot) {
+      return (
         <ControlPortalView
           snapshot={controlSnapshot}
           settings={settings}
+          zoomNamespace={zoom}
           busyAction={activeBusy}
           providerTestStatus={testResults}
-          navigationTransition={zoomTransition(detail.source)}
-          onOpenGroupDetail={(group, source) => setDetail({ kind: "group", group, source })}
-          onOpenProviderDetail={(provider, source) => setDetail({ kind: "provider", provider, source })}
+          navigationTransition={zoomTransition(item.source)}
+          navigationDestination={childDestination}
+          onOpenGroupDetail={(group, source) => pushRoute({ kind: "group", group, source })}
+          onOpenProviderDetail={(provider, source) => pushRoute({ kind: "provider", provider, source })}
           onToggleGatewayPause={toggleGateway}
           onLiftCooldown={liftCooldown}
           onSwitchAgentModel={switchAgentModel}
           onRescanAgents={rescanAgents}
           onTestProvider={testProvider}
         />
-      ) : detail?.kind === "healthPortal" && healthSnapshot ? (
+      )
+    }
+
+    if (item.kind === "healthPortal" && healthSnapshot) {
+      return (
         <HealthPortalView
           snapshot={healthSnapshot}
-          navigationTransition={zoomTransition(detail.source)}
-          onOpenMcpDetail={(server, source) => setDetail({ kind: "mcp", server, source })}
+          zoomNamespace={zoom}
+          navigationTransition={zoomTransition(item.source)}
+          navigationDestination={childDestination}
+          onOpenMcpDetail={(server, source) => pushRoute({ kind: "mcp", server, source })}
         />
-      ) : detail?.kind === "provider" && controlSnapshot ? (
+      )
+    }
+
+    if (item.kind === "provider" && controlSnapshot) {
+      return (
         <ProviderDetailView
-          provider={controlSnapshot.providers.find((p) => p.id === detail.provider.id) ?? detail.provider}
+          provider={controlSnapshot.providers.find((p) => p.id === item.provider.id) ?? item.provider}
           snapshot={controlSnapshot}
           busyAction={activeBusy}
-          testResult={testResults[detail.provider.id]}
-          navigationTransition={zoomTransition(detail.source)}
+          testResult={testResults[item.provider.id]}
+          navigationTransition={zoomTransition(item.source)}
           onTestProvider={testProvider}
         />
-      ) : detail?.kind === "group" && (controlSnapshot ?? snapshot) ? (
+      )
+    }
+
+    if (item.kind === "group" && (controlSnapshot ?? snapshot)) {
+      return (
         <RoutingGroupDetailView
-          group={detail.group}
+          group={item.group}
           iconMap={(controlSnapshot ?? snapshot)!.iconMap}
-          navigationTransition={zoomTransition(detail.source)}
+          navigationTransition={zoomTransition(item.source)}
         />
-      ) : detail?.kind === "mcp" ? (
+      )
+    }
+
+    if (item.kind === "mcp") {
+      return (
         <McpServerDetailView
-          server={detail.server}
-          navigationTransition={zoomTransition(detail.source)}
+          server={item.server}
+          navigationTransition={zoomTransition(item.source)}
         />
-      ) : detail?.kind === "trace" && traceSnapshot ? (
+      )
+    }
+
+    if (item.kind === "trace" && traceSnapshot) {
+      return (
         <TraceDetailView
-          trace={traceSnapshot.traces.find((t) => t.id === detail.trace.id) ?? detail.trace}
+          trace={traceSnapshot.traces.find((t) => t.id === item.trace.id) ?? item.trace}
           snapshot={traceSnapshot}
           settings={settings}
-          navigationTransition={zoomTransition(detail.source)}
+          navigationTransition={zoomTransition(item.source)}
         />
-      ) : detail?.kind === "pool" && traceSnapshot ? (
+      )
+    }
+
+    if (item.kind === "pool" && traceSnapshot) {
+      return (
         <CandidatePoolDetailView
-          trace={traceSnapshot.traces.find((t) => t.id === detail.trace.id) ?? detail.trace}
+          trace={traceSnapshot.traces.find((t) => t.id === item.trace.id) ?? item.trace}
           snapshot={traceSnapshot}
-          navigationTransition={zoomTransition(detail.source)}
+          navigationTransition={zoomTransition(item.source)}
         />
-      ) : detail?.kind === "stream" && traceSnapshot ? (
+      )
+    }
+
+    if (item.kind === "stream" && traceSnapshot) {
+      return (
         <TraceStreamDetailView
           snapshot={traceSnapshot}
           settings={settings}
-          navigationTransition={zoomTransition(detail.source)}
-          onSelectTrace={(t) => setDetail({ kind: "trace", trace: t, source: `stream-item:${t.id}` })}
+          zoomNamespace={zoom}
+          navigationTransition={zoomTransition(item.source)}
+          navigationDestination={childDestination}
+          onSelectTrace={(t, src) => pushRoute({ kind: "trace", trace: t, source: src ?? `stream-item:${t.id}` })}
         />
-      ) : (
-        <Text padding={20}>暂无详情数据</Text>
-      ),
+      )
+    }
+
+    return <Text padding={20}>暂无详情数据</Text>
+  }
+
+  function makeDestination(depth: number) {
+    return {
+      isPresented: routeStack.length > depth,
+      onChanged: (presented: boolean) => {
+        if (!presented) {
+          setRouteStack((prev) => (prev.length > depth ? prev.slice(0, depth) : prev))
+        }
+      },
+      content: routeStack[depth] ? renderRouteAt(depth) : <EmptyView />,
+    }
   }
 
   const hasStatus = Boolean(notice || current?.error || snapshot?.partialErrors.length || !snapshot)
@@ -672,9 +746,9 @@ export function DashboardRootView({
           </HeroGlassCard>
         </VStack>
       ) : !snapshot && !current?.error ? (
-        <HStack frame={{ maxWidth: "infinity" }} padding={{ vertical: 20 }}>
-          <ProgressView />
-        </HStack>
+        <VStack {...insetListRowProps()}>
+          <DashboardSkeletonView />
+        </VStack>
       ) : null}
     </Section>
   ) : null
@@ -706,12 +780,12 @@ export function DashboardRootView({
           zoomNamespace={zoom}
           onChangePeriod={(period) => updateSettings({ ...latest.current.settings, period })}
           onChangeQuotaSort={changeQuotaSort}
-          onOpenQuotasPortal={(source) => setDetail({ kind: "quotasPortal", source })}
-          onOpenQuotaDetail={(quota, source) => setDetail({ kind: "quota", key: quota.key, source })}
-          onOpenAnalyticsDetail={(source) => setDetail({ kind: "analytics", source })}
-          onOpenLiveRoutingPortal={(source) => setDetail({ kind: "liveRouting", source })}
-          onOpenControlPortal={(source) => setDetail({ kind: "controlPortal", source })}
-          onOpenHealthPortal={(source) => setDetail({ kind: "healthPortal", source })}
+          onOpenQuotasPortal={(source) => pushRoute({ kind: "quotasPortal", source })}
+          onOpenQuotaDetail={(quota, source) => pushRoute({ kind: "quota", key: quota.key, source })}
+          onOpenAnalyticsDetail={(source) => pushRoute({ kind: "analytics", source })}
+          onOpenLiveRoutingPortal={(source) => pushRoute({ kind: "liveRouting", source })}
+          onOpenControlPortal={(source) => pushRoute({ kind: "controlPortal", source })}
+          onOpenHealthPortal={(source) => pushRoute({ kind: "healthPortal", source })}
         />
       )
     }
@@ -723,7 +797,7 @@ export function DashboardRootView({
           namespace={zoom}
           busyAction={activeBusy}
           onChangeSortMode={changeQuotaSort}
-          onOpenQuota={(quota, source) => setDetail({ kind: "quota", key: quota.key, source })}
+          onOpenQuota={(quota, source) => pushRoute({ kind: "quota", key: quota.key, source })}
           onTogglePin={pinQuota}
           onRefreshSingleQuota={(quota) => void refreshQuotas([quota], `quota:${quota.key}`)}
           onRefreshAllQuotas={() => void refreshQuotas(snapshot.quotas.slice(0, 8), "refresh-all-quotas")}
@@ -740,11 +814,11 @@ export function DashboardRootView({
           busyAction={activeBusy}
           providerTestStatus={testResults}
           onChangeSegment={setRoutingSegment}
-          onOpenGroupDetail={(group, source) => setDetail({ kind: "group", group, source })}
-          onOpenProviderDetail={(provider, source) => setDetail({ kind: "provider", provider, source })}
-          onOpenTraceDetail={(trace, source) => setDetail({ kind: "trace", trace, source })}
-          onOpenCandidatePool={(trace, source) => setDetail({ kind: "pool", trace, source })}
-          onOpenTraceStream={(source) => setDetail({ kind: "stream", source })}
+          onOpenGroupDetail={(group, source) => pushRoute({ kind: "group", group, source })}
+          onOpenProviderDetail={(provider, source) => pushRoute({ kind: "provider", provider, source })}
+          onOpenTraceDetail={(trace, source) => pushRoute({ kind: "trace", trace, source })}
+          onOpenCandidatePool={(trace, source) => pushRoute({ kind: "pool", trace, source })}
+          onOpenTraceStream={(source) => pushRoute({ kind: "stream", source })}
           onToggleGatewayPause={toggleGateway}
           onLiftCooldown={liftCooldown}
           onSwitchAgentModel={switchAgentModel}
@@ -757,7 +831,7 @@ export function DashboardRootView({
       <HealthTab
         snapshot={snapshot}
         zoomNamespace={zoom}
-        onOpenMcpDetail={(server, source) => setDetail({ kind: "mcp", server, source })}
+        onOpenMcpDetail={(server, source) => pushRoute({ kind: "mcp", server, source })}
       />
     )
   }
@@ -771,7 +845,7 @@ export function DashboardRootView({
         navigationTitle={meta.navTitle}
         navigationBarTitleDisplayMode="inline"
         refreshable={() => refresh.current(true)}
-        navigationDestination={activeTab === tabId ? detailDestination : undefined}
+        navigationDestination={activeTab === tabId ? makeDestination(0) : undefined}
         toolbar={{
           topBarLeading: isHomeScreen ? (
             <Menu title={meta.title} systemImage={meta.icon}>
@@ -782,6 +856,7 @@ export function DashboardRootView({
                   systemImage={item.icon}
                   action={() => {
                     hapticSelection()
+                    setRouteStack([])
                     setActiveTab(item.id)
                   }}
                 />
@@ -822,6 +897,7 @@ export function DashboardRootView({
       tabIndex={activeTab}
       onTabIndexChanged={(idx: number) => {
         hapticSelection()
+        setRouteStack([])
         setActiveTab(idx as RootTabIndex)
       }}
       tint={SystemTint.accent}
