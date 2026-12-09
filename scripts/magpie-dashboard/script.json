@@ -10,8 +10,8 @@
   "permissions": null,
   "color": "rgba(88, 86, 214, 1)",
   "name": "Magpie Dashboard",
-  "version": "4.0.0",
-  "description": "Magpie 远程监控与管控看板：原生多标签架构、液态玻璃总览、全窗口配额雷达、路由轨迹与上下文健康体检",
+  "version": "5.0.0",
+  "description": "Magpie 远程监控与管控看板：原生多标签架构、算法效能评分、双向缩放动效、120Hz 丝滑优选池与零延迟 SWR 缓存",
   "runInApp": true,
   "localizedNames": {
     "en": "Magpie Dashboard",
@@ -23,8 +23,8 @@
   "remoteResource": null,
   "entry": "index.tsx",
   "localizedDescriptions": {
-    "zh": "Magpie 远程监控与管控看板：原生多标签架构、液态玻璃总览、全窗口配额雷达、路由轨迹与上下文健康体检",
-    "zh-Hant": "Magpie 遠端監控與管控看板：原生多標籤架構、液態玻璃總覽、全視窗配額雷達、路由軌跡與上下文健康體檢",
-    "en": "Native iOS Magpie telemetry, multi-window quota radar, live routing trace, remote gateway control, context health, and Liquid Glass widgets"
+    "zh": "Magpie 远程监控与管控看板：原生多标签架构、算法效能评分、双向缩放动效、120Hz 丝滑优选池与零延迟 SWR 缓存",
+    "zh-Hant": "Magpie 遠端監控與管控看板：原生多標籤架構、算法效能評分、雙向縮放動效、120Hz 絲滑優選池與零延遲 SWR 快取",
+    "en": "Native iOS Magpie telemetry, algorithmic efficiency scoring, bidirectional Hero-Zoom transitions, 120Hz provider pool, and zero-latency SWR cache"
   }
 }

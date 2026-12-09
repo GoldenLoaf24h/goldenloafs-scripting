@@ -26,14 +26,19 @@ function getCurve(key: string, factory: () => Animation): Animation | undefined 
   }
 }
 
-function symmetricTransition(x: number, y: number) {
-  if (reducedMotion) return undefined
-  const key = `${x}:${y}`
-  const existing = transitionCache.get(key)
-  if (existing) return existing
-  const native =
+function getNativeTransition() {
+  return (
     (globalThis as typeof globalThis & { Transition?: typeof ScriptingTransition }).Transition ??
     ScriptingTransition
+  )
+}
+
+function symmetricTransition(x: number, y: number) {
+  if (reducedMotion) return undefined
+  const key = `offset:${x}:${y}`
+  const existing = transitionCache.get(key)
+  if (existing) return existing
+  const native = getNativeTransition()
   if (typeof native?.offset !== "function") return undefined
   const t = native.offset({ x, y }).combined(native.opacity())
   transitionCache.set(key, t)
@@ -41,37 +46,70 @@ function symmetricTransition(x: number, y: number) {
 }
 
 export const Motion = {
-  /** Primary card / hero state transitions with gentle overshoot & smooth settle */
+  /** Primary card / hero state transitions with refined spring physics */
   heroSpring(): Animation | undefined {
     return getCurve("hero", () =>
-      Animation.spring({ response: 0.42, dampingFraction: 0.82, blendDuration: 0.12 })
+      Animation.spring({ response: 0.44, dampingFraction: 0.80, blendDuration: 0.12 })
     )
   },
 
-  /** Fluid spring for progress bars, circular rings, and vertical radar bars */
+  /** Zero-to-target entrance spring for charts, rings, gauges, and vertical bars */
+  chartGrow(): Animation | undefined {
+    return getCurve("chartGrow", () =>
+      Animation.spring({ response: 0.64, dampingFraction: 0.78, blendDuration: 0.10 })
+    )
+  },
+
+  /** Fluid spring for live metric updates and progress bars */
   fluidProgress(): Animation | undefined {
     return getCurve("progress", () =>
-      Animation.spring({ response: 0.50, dampingFraction: 0.84, blendDuration: 0.10 })
+      Animation.spring({ response: 0.50, dampingFraction: 0.82, blendDuration: 0.10 })
     )
   },
 
-  /** Snappy spring for interactive expand/collapse and chevron rotation */
+  /** Silky spring for accordion expand/collapse and chevron rotation */
   disclosure(): Animation | undefined {
     return getCurve("disclosure", () =>
-      Animation.spring({ response: 0.34, dampingFraction: 0.80, blendDuration: 0.08 })
+      Animation.spring({ response: 0.36, dampingFraction: 0.78, blendDuration: 0.08 })
     )
   },
 
-  /** Crisp tactile spring for toggles, chips, and subtle feedback */
+  /** Crisp tactile spring for chips, segmented switches, and press feedback */
   tactile(): Animation | undefined {
     return getCurve("tactile", () =>
-      Animation.spring({ response: 0.28, dampingFraction: 0.78, blendDuration: 0.06 })
+      Animation.spring({ response: 0.25, dampingFraction: 0.74, blendDuration: 0.05 })
+    )
+  },
+
+  /** Fluid ease-in-out curve for live radar aura & fiber-optic energy conduit */
+  energyPulse(): Animation | undefined {
+    return getCurve("energyPulse", () =>
+      typeof Animation.easeInOut === "function"
+        ? Animation.easeInOut({ duration: 0.78 })
+        : Animation.smooth({ duration: 0.78 })
     )
   },
 
   /** Smooth rolling numeric text transition */
   metricRoll(): Animation | undefined {
-    return getCurve("metric", () => Animation.smooth({ duration: 0.34 }))
+    return getCurve("metric", () => Animation.smooth({ duration: 0.36 }))
+  },
+
+  /** Silky top-anchored scale + fade transition for expandable drawers */
+  drawerTransition() {
+    if (reducedMotion) return undefined
+    const key = "drawer:top"
+    const existing = transitionCache.get(key)
+    if (existing) return existing
+    const native = getNativeTransition()
+    if (typeof native?.scale === "function" && typeof native?.opacity === "function") {
+      try {
+        const t = native.scale({ scale: 0.96, anchor: "top" }).combined(native.opacity())
+        transitionCache.set(key, t)
+        return t
+      } catch {}
+    }
+    return symmetricTransition(0, -8)
   },
 
   /** Bidirectional slide + fade transition for disclosures */
@@ -102,6 +140,16 @@ export function runWithSpring(update: () => void, anim?: Animation): void {
 export function hapticLight(): void {
   try {
     HapticFeedback.lightImpact()
+  } catch {}
+}
+
+export function hapticMedium(): void {
+  try {
+    if (typeof (HapticFeedback as unknown as { mediumImpact?: () => void }).mediumImpact === "function") {
+      ;(HapticFeedback as unknown as { mediumImpact: () => void }).mediumImpact()
+    } else {
+      HapticFeedback.lightImpact()
+    }
   } catch {}
 }
 
