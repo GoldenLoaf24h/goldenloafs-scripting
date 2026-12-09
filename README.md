@@ -10,7 +10,7 @@
 
 在 iOS **Scripting** App →「导入远程脚本」中粘贴以下纯文本链接即可安装或更新：
 
-### Magpie Dashboard（当前版本 `v6.1.1`）
+### Magpie Dashboard（当前版本 `v6.1.2`）
 
 ```text
 https://raw.githubusercontent.com/GoldenLoaf24h/goldenloafs-scripting/main/dist/magpie-dashboard.scripting
@@ -45,7 +45,7 @@ goldenloafs-scripting/
 ├── memory/                          # 持久化开发记忆（与 AI 长期记忆双向同步）
 ├── logs/                            # 版本变更日志与滚动研发日志
 ├── scripts/
-│   └── magpie-dashboard/            # Magpie Dashboard 源码（v6.1.1，29 个 TS/TSX + 63 个图标）
+│   └── magpie-dashboard/            # Magpie Dashboard 源码（v6.1.2，29 个 TS/TSX + 63 个图标）
 ├── dist/
 │   └── magpie-dashboard.scripting   # CI 自动构建产物（勿手动编辑）
 └── tools/
@@ -58,7 +58,7 @@ goldenloafs-scripting/
 
 | 脚本 | 路径 | 当前版本 | 说明 |
 | --- | --- | --- | --- |
-| **Magpie Dashboard** | `scripts/magpie-dashboard/` | `6.1.1` | Magpie 远程监控与管控看板：修复抽屉下钻详情白屏闪退、3 层真正层级返回栈、全入口双向 Hero-Zoom 门户、呼吸骨架屏加载、三端重构小组件、交错后台预热、40ms 波次调度与 O(1) 零分配 SWR 缓存 |
+| **Magpie Dashboard** | `scripts/magpie-dashboard/` | `6.1.2` | Magpie 远程监控与管控看板：根治订阅额度详情白屏退出（纯 SwiftUI 轻量柱状走势 + 稳定 Tab 导航目标）、3 层真正层级返回栈、全入口双向 Hero-Zoom 门户、呼吸骨架屏加载、三端重构小组件、交错后台预热、40ms 波次调度与 O(1) 零分配 SWR 缓存 |
 
 ---
 

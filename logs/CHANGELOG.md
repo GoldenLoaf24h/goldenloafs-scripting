@@ -2,6 +2,17 @@
 
 ---
 
+## v6.1.2 — 2026-12-09
+> 提交：`ad4f052`｜自动打包：`bb890e2`
+
+### 根治修复
+- **彻底解决订阅额度点击账号进详情白屏并退出（`QuotaDetailSheet`、`DashboardRootView`、`QuotasTab`）**：
+  - **纯 SwiftUI 轻量柱状走势图替代 `<Chart>`**：移除 `QuotaDetailSheet` 中仅在 `scope="quotas"` 时触发的 SwiftUI `<Chart>`（`AreaChart` + `LineChart` + `AnimatedChartReveal`），改为最多 20 根 `RoundedRectangle` 组成的纯 SwiftUI 柱状走势图，彻底规避 iOS 26 Push 详情页内 SwiftUI Charts 桥接布局死锁；同时移除 `ProgressRing` 内部嵌套的 `contentTransition="numericText"`，并将头部卡片渐变与底部双操作按钮对齐已验证稳定的 `ProviderDetailView` 结构，补全 `primaryWindow` / `windows` / `matchedHistory` 防御性兜底。
+  - **稳定化全 Tab `navigationDestination` 绑定**：`DashboardRootView.renderTabList` 为每个 Tab 的 `<List>` 始终传入稳定 `navigationDestination` 对象（通过 `isPresented: activeTab === tabId && routeStack.length > 0` 控制），不再随 Tab 切换在 `undefined` 与对象间切换。
+  - **净化抽屉导航按钮**：移除 `QuotasTab` 展开抽屉容器的 `clipped={true}` 及账号按钮的 `contextMenu`（置顶与单账号刷新保留在详情页醒目操作区）。
+
+---
+
 ## v6.1.1 — 2026-12-09
 > 提交：`b40e092`、`18a1eba`｜自动打包：`ffeadb9`
 

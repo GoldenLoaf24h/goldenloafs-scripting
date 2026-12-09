@@ -18,7 +18,7 @@
 
 ### 2.1 列表展开动画跳帧根因与解法
 - **现象**：在 SwiftUI `List` 内将每个可展开卡片渲染为独立 `List` 行时，点击展开会触发单元格重载与高度瞬间跳变，完全没有丝滑动画。
-- **验证解法**：将整组可展开卡片放入**单个 `insetListRowProps()` 包裹的 `VStack`** 内，每个卡片使用 `SurfaceCard`，并在容器 `VStack` 上绑定 `animation={{ animation: Motion.disclosure(), value: expandedKey }}`，抽屉内容加 `transition={Motion.drawerTransition()}` 与 `clipped={true}`，箭头用 `rotationEffect={open ? 180 : 0}`。该模式已统一落地于候选优选池（`CandidateProviderPoolSection`）、订阅额度同商分组（`QuotasTab`）与网关供应商同商分组（`GatewayControlSections`），实现 120Hz 弹簧展开/收起。
+- **验证解法**：将整组可展开卡片放入**单个 `insetListRowProps()` 包裹的 `VStack`** 内，每个卡片使用 `SurfaceCard`，并在容器 `VStack` 上绑定 `animation={{ animation: Motion.disclosure(), value: expandedKey }}`，抽屉内容加 `transition={Motion.drawerTransition()}`，箭头用 `rotationEffect={open ? 180 : 0}`。该模式已统一落地于候选优选池（`CandidateProviderPoolSection`）、订阅额度同商分组（`QuotasTab`）与网关供应商同商分组（`GatewayControlSections`），实现 120Hz 弹簧展开/收起。
 
 ### 2.2 展开抽屉内禁止混用 `matchedTransitionSource` + `contextMenu` 与高危图表 API（v6.1.1 重大踩坑）
 - **现象**：在 `QuotasTab` 展开提供商抽屉后点击子账号进入 `QuotaDetailSheet`，会卡在纯白页面并在数秒后直接退出/崩溃。
@@ -26,8 +26,8 @@
   1. **SwiftUI Zoom 快照死锁**：在带有 `transition={drawerTransition}` + `clipped={true}` 的展开抽屉内，若按钮同时挂载 `matchedTransitionSource` 与 `contextMenu`，触发 `zoom` 转场时 SwiftUI 快照/过渡极易白屏卡死并触发看门狗退出。
   2. **高危 Chart 桥接属性**：`QuotaDetailSheet` 此前在存在历史采样（仅 `scope="quotas"` 会拉取 `quotaHistory`）时渲染了 `chartXSelection` + 复杂对象型 `chartYAxis` + `RuleLineForLabelChart`，在 Scripting SwiftUI Charts 桥接层易引发异常或无限重排。
 - **红线规范**：
-  - 凡是位于 `clipped={true}` / `transition` 动态抽屉且带 `contextMenu` 的子项按钮，**禁止挂接 `matchedTransitionSource`**；`zoomTransition(source)` 须在 `!source` 时返回 `undefined`，让抽屉子项走原生无风险 SwiftUI Push/Pop（外层静态 Bento 门户卡片与非抽屉卡片继续享受双向 Hero-Zoom）。
-  - `<Chart>` 统一采用已验证稳定的 `AnimatedChartReveal` + `AreaChart`（明确 RGBA 字符串填充）+ `LineChart`（`chartLegend="hidden"`、`chartXAxis="hidden"`），禁用 `chartXSelection` 与 `RuleLineForLabelChart`。
+  - 凡是位于动态抽屉内的子项按钮，**禁止挂接 `matchedTransitionSource`**；`zoomTransition(source)` 须在 `!source` 时返回 `undefined`，让抽屉子项走原生无风险 SwiftUI Push/Pop（外层静态 Bento 门户卡片与非抽屉卡片继续享受双向 Hero-Zoom）。
+  - `<Chart>` 禁用 `chartXSelection` 与 `RuleLineForLabelChart`。
   - `DashboardRootView` 在 `topDetail.kind === "quota"` 且来自额度 Tab 或 `quotasPortal` 时保持 `scope = "quotas"`，避免跳转中途切回 `"overview"` 触发重渲染；`navigationDestination.content` 内不对 `QuotaDetailSheet` 挂动态 `key`。
 
 ### 2.3 全链路双向 Hero-Zoom 与真正的多级层级返回
@@ -57,6 +57,17 @@
 - 严禁在暗黑模式下硬编码亮色背景卡片，所有表面统一使用系统语义色与 `Surface.tsx` 封装组件。
 - 总览页「账号额度雷达」默认按**充足优先**（`abundant`）排序，提供内联二级 `Menu` 支持 `充足优先 / 告急优先 / 置顶优先 / 名称排序` 实时切换并持久化到 `MagpieSettings.quotaSortMode`。
 - `MagpieProviderEntry` 的计费字段为 `billingKind` / `billing`，账号用户名为 `account?.user`，Key 列表元素字段为 `keyList[].name` / `masked` / `on` / `rest`。
+
+### 2.8 `navigationDestination` 详情页内禁用 SwiftUI `<Chart>` 与 Tab 条件挂载（v6.1.2 深度排查实证）
+- **现象**：v6.1.1 移除抽屉 `matchedTransitionSource` 与 `RuleLineForLabelChart` 后，从 `QuotasTab` 展开抽屉点账号进 `QuotaDetailSheet` 仍然白屏并在数秒后退出；而同一时间从 `OverviewTab` 进 `QuotaDetailSheet`（无 `quotaHistory`）或从 `RoutingTab` 进 `ProviderDetailView`（无 `<Chart>`）均正常。
+- **验证根因**：
+  1. **`<Chart>` 在 `navigationDestination` Push 详情页内布局死锁**：只有 `scope="quotas"` 会拉取 `quotaHistory`，使 `QuotasTab -> QuotaDetailSheet` 成为唯一在二级 `List` 详情页内渲染 `<Chart frame={{ maxWidth: "infinity", height: 145 }}><AreaChart /><LineChart /></Chart>`（且外包 `AnimatedChartReveal`）的路径；在 iOS 26 + Scripting 桥接层中极易触发主线程布局死锁并被看门狗强杀。
+  2. **Tab `<List>` 条件挂载 `navigationDestination` 抖动**：此前仅对当前 `activeTab` 传入 `navigationDestination`、其他 Tab 传 `undefined`，切换 Tab 时 SwiftUI 视图树反复销毁/重建导航目标绑定。
+  3. **抽屉按钮上的 `clipped={true}` + `contextMenu` 干扰**：在动态展开抽屉内给触发 Push 的按钮套 `contextMenu` 与父容器 `clipped={true}`，叠加 iOS 26 触控/菜单手势容易干扰导航 Push 生命周期。
+- **铁律**：
+  - `navigationDestination` 推送的二级/三级 `List` 详情页中，趋势图优先使用**纯 SwiftUI 轻量 `HStack` + `RoundedRectangle` 柱条**（最多 20 根），避免在 Push 详情页 `List` 内挂载 `<Chart><AreaChart>/<LineChart>`。
+  - 每个 `Tab` 的根 `<List>` 必须**始终稳定传入 `navigationDestination` 对象**，仅通过 `isPresented: activeTab === tabId && routeStack.length > 0` 控制显隐，禁止传 `undefined` 切换。
+  - 展开抽屉内的导航按钮保持纯净（不挂 `matchedTransitionSource`、不挂 `contextMenu`，抽屉容器不加 `clipped={true}`）；置顶/刷新等次级操作统一放进详情页内。
 
 ---
 

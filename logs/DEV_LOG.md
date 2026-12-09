@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-09 — 发布 Magpie Dashboard v6.1.2（根治订阅额度详情页白屏死锁并退出）
+
+### 问题与深度对比排查
+- **现象**：用户安装验证 v6.1.1（确认 Raw 产物已生效）后反馈：从「订阅额度」展开提供商点击账号进详情**依然会进入空白页面并在数秒后退出**。
+- **对照实验定位剩余 3 处根因**：
+  1. **核心差异（`QuotaDetailSheet` 历史图表）**：`quotaHistory` 仅在 `scope="quotas"` 拉取，导致 `QuotasTab -> QuotaDetailSheet` 是全应用唯一在 `navigationDestination` 推送的二级 `List` 内挂载 `<Chart frame={{ maxWidth: "infinity", height: 145 }}><AreaChart /><LineChart /></Chart>` + `AnimatedChartReveal` 的路径；纯白屏数秒后退出正是 iOS 26 主线程布局死锁触发系统看门狗强杀的典型表现。
+  2. **`DashboardRootView` 条件挂载 `navigationDestination`**：Tab 1 的 `<List>` 在切换 Tab 时将 `navigationDestination` 从 `undefined` 切换为对象，容易在跨 Tab 推送时触发 SwiftUI 导航状态异常。
+  3. **`QuotasTab` 抽屉 `clipped={true}` + 按钮 `contextMenu`**：与导航 Push 按钮叠加在动态抽屉容器上存在手势/生命周期冲突。
+
+### 修复与验证
+1. 重写 `QuotaDetailSheet.tsx`：彻底移除 SwiftUI `<Chart>`，改用纯 SwiftUI `HStack` + `RoundedRectangle`（最多 20 根采样柱）渲染 45 天余量走势；移除 `ProgressRing` 内嵌套 `contentTransition`；头部与底部双按钮 100% 对齐已验证稳定的 `ProviderDetailView` 写法；补齐空值与 `try/catch` 保护。
+2. 修改 `DashboardRootView.tsx`：每个 Tab `<List>` 始终稳定挂载 `navigationDestination`。
+3. 修改 `QuotasTab.tsx`：移除展开抽屉 `clipped={true}` 与账号按钮 `contextMenu`（置顶与刷新在详情页内完整保留）。
+4. 静态导入/导出校验 `STATIC_CHECK_ERRORS=0`；推送 `ad4f052`，10 秒内确认 GitHub Actions 自动打包 `bb890e2` 成功落地，同步更新云端知识库与 AI 持久化记忆。
+
+---
+
 ## 2026-12-09 — 发布 Magpie Dashboard v6.1.1（修复订阅额度抽屉进详情白屏闪退）
 
 ### 问题与根因排查
@@ -62,7 +79,7 @@
 
 ## 后续 Backlog（v6.2+ 规划）
 
-- [ ] **真机手感微调**：在真机实测 v6.1.1 后，验证抽屉下钻流畅度、小组件（Small/Medium/Large）各尺寸密度与 3 级层级返回手感。
+- [ ] **真机手感微调**：在真机实测 v6.1.2 后，验证抽屉下钻流畅度、小组件（Small/Medium/Large）各尺寸密度与 3 级层级返回手感。
 - [ ] **iOS 26 Liquid Glass 增强**：参考 `docs/scripting-ui-motion-guide.md`，在支持 iOS 26+ 的设备上为顶部指挥舱与悬浮状态胶囊按需启用 `glassEffect` + `UIGlass.regular().interactive(true)`。
 - [ ] **多脚本 CI 泛化**：后续若新增第二个 Scripting 脚本，将 `.github/workflows/pack-magpie.yml` 升级为遍历 `scripts/*` 的矩阵/通用自动打包工作流。
 - [ ] **实时活动（Live Activity）探索**：评估利用 Scripting `live_activity` API 在灵动岛实时展示长耗时流式请求的当前跳数与耗时。
