@@ -10,8 +10,8 @@
   "permissions": null,
   "color": "rgba(88, 86, 214, 1)",
   "name": "Magpie Dashboard",
-  "version": "6.1.0",
-  "description": "Magpie 远程监控与管控看板：真正的多级层级返回、全入口双向 Hero-Zoom、呼吸骨架屏加载、三端小组件重构与交错后台预热",
+  "version": "6.1.1",
+  "description": "Magpie 远程监控与管控看板：修复抽屉进入详情白屏闪退、多级层级返回、全入口双向 Hero-Zoom 与三端小组件重构",
   "runInApp": true,
   "localizedNames": {
     "en": "Magpie Dashboard",
@@ -23,8 +23,8 @@
   "remoteResource": null,
   "entry": "index.tsx",
   "localizedDescriptions": {
-    "zh": "Magpie 远程监控与管控看板：真正的多级层级返回、全入口双向 Hero-Zoom、呼吸骨架屏加载、三端小组件重构与交错后台预热",
-    "zh-Hant": "Magpie 遠端監控與管控看板：真正的多級層級返回、全入口雙向 Hero-Zoom、呼吸骨架屏載入、三端小元件重構與交錯背景預熱",
-    "en": "Native iOS Magpie telemetry with true multi-level hierarchical back navigation, full Hero-Zoom portals, breathing skeleton loading, and redesigned widgets"
+    "zh": "Magpie 远程监控与管控看板：修复抽屉进入详情白屏闪退、多级层级返回、全入口双向 Hero-Zoom 与三端小组件重构",
+    "zh-Hant": "Magpie 遠端監控與管控看板：全入口雙向 Hero-Zoom 動效、提供商歸類可展開卡片、自訂額度排序、Token 光譜與 28 天熱力矩陣、波次調度 200%+ 效能最佳化",
+    "en": "Native iOS Magpie telemetry with crash-free drawer navigation, multi-level back stack, Hero-Zoom portals, and redesigned widgets"
   }
 }

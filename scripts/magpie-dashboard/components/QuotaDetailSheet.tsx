@@ -8,14 +8,11 @@ import {
   List,
   NavigationStack,
   RoundedRectangle,
-  RuleLineForLabelChart,
   Section,
   Spacer,
   Text,
   VStack,
-  ZStack,
   useMemo,
-  useState,
   type CommonViewProps,
 } from "scripting"
 import type { MagpieQuotaHistoryEntry, MagpieSettings, NormalizedQuotaCard } from "../models/types"
@@ -34,7 +31,7 @@ import {
   SystemTint,
   Type,
 } from "../utils/theme"
-import { ChartDates, ProgressRing, QuietEmptyState, QuotaHealthPill, QuotaProgressBar, StatusPill } from "./Primitives"
+import { AnimatedChartReveal, ChartDates, ProgressRing, QuietEmptyState, QuotaHealthPill, QuotaProgressBar, StatusPill } from "./Primitives"
 import { ProviderIcon, providerCardFill } from "./ProviderIcon"
 import { HeroGlassCard, insetListRowProps, SurfaceCard } from "./Surface"
 
@@ -60,11 +57,11 @@ export function QuotaDetailSheet(props: {
     : isBalanceCard
       ? SystemTint.accent
       : SystemTint.good
-  const [selectedDate, setSelectedDate] = useState<string | null>(null)
-
   const matchedHistory = useMemo(() => {
-    const match = props.history.find(
-      (h) => h.provider === quota.provider && (h.user || "").toLowerCase() === quota.user.toLowerCase()
+    const historyList = Array.isArray(props.history) ? props.history : []
+    const targetUser = (quota.user || "").toLowerCase()
+    const match = historyList.find(
+      (h) => h && h.provider === quota.provider && (h.user || "").toLowerCase() === targetUser
     )
     if (!match || !Array.isArray(match.lines)) return null
     const bestLine =
@@ -91,11 +88,6 @@ export function QuotaDetailSheet(props: {
       ? { name: friendlyWindowName(bestLine.name), points, labels: points.map((p) => p.label) }
       : null
   }, [props.history, quota.provider, quota.user, primary.name])
-
-  const selectedPoint = useMemo(() => {
-    if (!matchedHistory || !selectedDate) return null
-    return matchedHistory.points.find((p) => p.label === selectedDate) || null
-  }, [matchedHistory, selectedDate])
 
   const pctText = `${Math.round(primary.remainingPercent)}%`
 
@@ -236,74 +228,46 @@ export function QuotaDetailSheet(props: {
         <Section header={<Text>近期余量走势</Text>}>
           <VStack {...insetListRowProps()}>
             <SurfaceCard spacing={10}>
-              <Text font={Type.caption} foregroundStyle="secondaryLabel" monospacedDigit={true}>
-                {selectedPoint
-                  ? `${selectedPoint.label} · 剩余 ${Math.round(selectedPoint.left)}%`
-                  : matchedHistory
-                    ? `${matchedHistory.name} · 横向拖动查看每日余量`
+              <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+                <Text font={Type.caption} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                  {matchedHistory
+                    ? `${matchedHistory.name} · 近 ${matchedHistory.points.length} 天余量走势`
                     : "最长 45 天窗口余量记录"}
-              </Text>
+                </Text>
+                <Spacer />
+                {matchedHistory ? (
+                  <Text font={Type.micro} fontWeight="semibold" foregroundStyle={ringColor} monospacedDigit={true}>
+                    {`最新 ${Math.round(matchedHistory.points[matchedHistory.points.length - 1]?.left ?? 0)}%`}
+                  </Text>
+                ) : null}
+              </HStack>
 
               {matchedHistory ? (
-                <Chart
-                  frame={{ maxWidth: "infinity", height: 155 }}
-                  chartLegend="hidden"
-                  chartYScale={{ domain: { from: 0, to: 100 }, type: "linear" }}
-                  chartXSelection={{
-                    value: selectedDate,
-                    onChanged: (next: string | number | null) => setSelectedDate(next == null ? null : String(next)),
-                    valueType: "string",
-                  }}
-                  chartXAxis="hidden"
-                  chartYAxis={{
-                    position: "leading",
-                    values: { type: "values", values: [0, 50, 100] },
-                    gridLine: { stroke: { lineWidth: 0.5, dash: [3, 3] } },
-                    tick: false,
-                  }}
-                >
-                  <AreaChart
-                    marks={matchedHistory.points.map((pt) => ({
-                      label: pt.label,
-                      value: pt.left,
-                      interpolationMethod: "monotone",
-                      foregroundStyle: SystemTint.badgeBg,
-                    }))}
-                  />
-                  <LineChart
-                    marks={matchedHistory.points.map((pt) => ({
-                      label: pt.label,
-                      value: pt.left,
-                      interpolationMethod: "monotone",
-                      foregroundStyle: ringColor,
-                      lineStyle: { lineWidth: 2.2, lineCap: "round" },
-                    }))}
-                  />
-                  {selectedPoint ? (
-                    <RuleLineForLabelChart
-                      marks={[
-                        {
-                          label: selectedPoint.label,
-                          foregroundStyle: SystemTint.hairline,
-                          annotation: {
-                            position: "top",
-                            overflowResolution: { x: "fit", y: "disabled" },
-                            content: (
-                              <ZStack
-                                padding={{ horizontal: 8, vertical: 4 }}
-                                background={<RoundedRectangle cornerRadius={8} style="continuous" fill={SystemTint.surface} />}
-                              >
-                                <Text font={Type.micro} fontWeight="semibold" monospacedDigit={true}>
-                                  {`${selectedPoint.label} · ${Math.round(selectedPoint.left)}%`}
-                                </Text>
-                              </ZStack>
-                            ),
-                          },
-                        },
-                      ]}
+                <AnimatedChartReveal delayMs={60}>
+                  <Chart
+                    frame={{ maxWidth: "infinity", height: 145 }}
+                    chartLegend="hidden"
+                    chartXAxis="hidden"
+                  >
+                    <AreaChart
+                      marks={matchedHistory.points.map((pt) => ({
+                        label: pt.label,
+                        value: pt.left,
+                        interpolationMethod: "monotone",
+                        foregroundStyle: "rgba(88, 86, 214, 0.16)",
+                      }))}
                     />
-                  ) : null}
-                </Chart>
+                    <LineChart
+                      marks={matchedHistory.points.map((pt) => ({
+                        label: pt.label,
+                        value: pt.left,
+                        interpolationMethod: "monotone",
+                        foregroundStyle: ringColor,
+                        lineStyle: { lineWidth: 2.2, lineCap: "round" },
+                      }))}
+                    />
+                  </Chart>
+                </AnimatedChartReveal>
               ) : (
                 <QuietEmptyState
                   systemImage="chart.line.uptrend.xyaxis"

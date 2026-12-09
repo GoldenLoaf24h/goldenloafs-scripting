@@ -401,7 +401,6 @@ export function GatewayControlSections(props: GatewayControlProps) {
                       {grp.providers.map((prov, idx) => {
                         const res = props.providerTestStatus[prov.id]
                         const testing = props.busyAction === `test:${prov.id}`
-                        const source = `provider-card:${prov.id}`
                         const modelCount = prov.models?.length || 0
                         const provSubtitle = res
                           ? res.message
@@ -420,10 +419,9 @@ export function GatewayControlSections(props: GatewayControlProps) {
                               <Button
                                 buttonStyle="plain"
                                 frame={{ maxWidth: "infinity", alignment: "leading" }}
-                                matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: source } : undefined}
                                 action={() => {
                                   hapticLight()
-                                  props.onOpenProviderDetail(prov, source)
+                                  props.onOpenProviderDetail(prov, "")
                                 }}
                                 contextMenu={{
                                   menuItems: (
@@ -431,7 +429,7 @@ export function GatewayControlSections(props: GatewayControlProps) {
                                       <Button
                                         title="查看供应商详情"
                                         systemImage="info.circle"
-                                        action={() => props.onOpenProviderDetail(prov, source)}
+                                        action={() => props.onOpenProviderDetail(prov, "")}
                                       />
                                       <Button
                                         title="立即测活"

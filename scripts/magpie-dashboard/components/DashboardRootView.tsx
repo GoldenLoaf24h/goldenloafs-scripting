@@ -134,7 +134,8 @@ export function DashboardRootView({
 
   const scope: DashboardScope = detailNeedsTrace
     ? "trace"
-    : topDetail?.kind === "quotasPortal"
+    : topDetail?.kind === "quotasPortal" ||
+        (topDetail?.kind === "quota" && (activeTab === 1 || routeStack.some((r) => r.kind === "quotasPortal")))
       ? "quotas"
       : topDetail?.kind === "controlPortal" || topDetail?.kind === "provider" || topDetail?.kind === "group"
         ? "control"
@@ -511,7 +512,7 @@ export function DashboardRootView({
 
   const zoom = settings.reduceMotion || !supportsZoomTransition() ? undefined : zoomNamespace
   const zoomTransition = (source: string) =>
-    zoom ? ({ type: "zoom", namespace: zoom, sourceID: source } as const) : undefined
+    zoom && source ? ({ type: "zoom", namespace: zoom, sourceID: source } as const) : undefined
 
   const activeBusy = busy ?? (current?.error ? "stale" : null)
 
@@ -525,7 +526,6 @@ export function DashboardRootView({
       if (!selectedQuota) return <Text padding={20}>暂无额度详情</Text>
       return (
         <QuotaDetailSheet
-          key={selectedQuota.key}
           embedded={true}
           navigationTransition={zoomTransition(item.source)}
           quota={selectedQuota}

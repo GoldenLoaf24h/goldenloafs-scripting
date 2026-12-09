@@ -1,6 +1,7 @@
 import {
   Button,
   Capsule,
+  RoundedRectangle,
   HStack,
   Image,
   Menu,
@@ -249,7 +250,6 @@ export function QuotasTab(props: {
                         const pct = Math.round(primary.remainingPercent)
                         const color = remainingQuotaColor(pct, quota.isExhausted)
                         const urgency = quotaUrgencyLabel(quota)
-                        const source = `quota-card:${quota.key}`
                         const accountTitle = quota.user
                           ? maskIdentity(quota.user, settings.privacyMask)
                           : quota.plan || `账号 #${subIdx + 1}`
@@ -258,10 +258,9 @@ export function QuotasTab(props: {
                           <Button
                             key={quota.key}
                             buttonStyle="plain"
-                            matchedTransitionSource={namespace ? { namespace, id: source } : undefined}
                             action={() => {
                               hapticLight()
-                              props.onOpenQuota(quota, source)
+                              props.onOpenQuota(quota, "")
                             }}
                             contextMenu={{
                               menuItems: (
@@ -271,7 +270,7 @@ export function QuotasTab(props: {
                                     systemImage="chart.xyaxis.line"
                                     action={() => {
                                       hapticLight()
-                                      props.onOpenQuota(quota, source)
+                                      props.onOpenQuota(quota, "")
                                     }}
                                   />
                                   <Button
@@ -302,7 +301,7 @@ export function QuotasTab(props: {
                               spacing={5}
                               padding={{ horizontal: 10, vertical: 8 }}
                               frame={{ maxWidth: "infinity", alignment: "leading" }}
-                              background={<Capsule fill={SystemTint.badgeBg} opacity={0.01} />}
+                              background={<RoundedRectangle cornerRadius={10} style="continuous" fill={SystemTint.badgeBg} opacity={0.35} />}
                             >
                               <HStack alignment="center" spacing={7} frame={{ maxWidth: "infinity" }}>
                                 <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
