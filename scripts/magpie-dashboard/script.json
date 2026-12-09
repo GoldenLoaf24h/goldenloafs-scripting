@@ -10,7 +10,7 @@
   "permissions": null,
   "color": "rgba(88, 86, 214, 1)",
   "name": "Magpie Dashboard",
-  "version": "6.1.1",
+  "version": "6.1.2",
   "description": "Magpie 远程监控与管控看板：修复抽屉进入详情白屏闪退、多级层级返回、全入口双向 Hero-Zoom 与三端小组件重构",
   "runInApp": true,
   "localizedNames": {

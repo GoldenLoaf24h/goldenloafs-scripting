@@ -234,7 +234,7 @@ export function QuotasTab(props: {
                     </VStack>
                   </Button>
 
-                  {/* Silky Expanded Account Drawer — Tap any account to Hero-Zoom into QuotaDetailSheet */}
+                  {/* Silky Expanded Account Drawer — Tap any account to open QuotaDetailSheet */}
                   {open ? (
                     <VStack
                       alignment="leading"
@@ -242,7 +242,6 @@ export function QuotasTab(props: {
                       padding={{ top: 11, bottom: 2 }}
                       frame={{ maxWidth: "infinity", alignment: "leading" }}
                       transition={drawerTransition}
-                      clipped={true}
                     >
                       <Hairline />
                       {grp.accounts.map((quota, subIdx) => {
@@ -261,39 +260,6 @@ export function QuotasTab(props: {
                             action={() => {
                               hapticLight()
                               props.onOpenQuota(quota, "")
-                            }}
-                            contextMenu={{
-                              menuItems: (
-                                <>
-                                  <Button
-                                    title="查看额度详情"
-                                    systemImage="chart.xyaxis.line"
-                                    action={() => {
-                                      hapticLight()
-                                      props.onOpenQuota(quota, "")
-                                    }}
-                                  />
-                                  <Button
-                                    title={quota.pinned ? "取消置顶" : "置顶该账号"}
-                                    systemImage={quota.pinned ? "pin.slash" : "pin"}
-                                    action={() => {
-                                      hapticLight()
-                                      props.onTogglePin(quota.key)
-                                    }}
-                                  />
-                                  {!snapshot.isDemo ? (
-                                    <Button
-                                      title="立即刷新该账号"
-                                      systemImage="arrow.clockwise"
-                                      disabled={Boolean(busyAction)}
-                                      action={() => {
-                                        hapticLight()
-                                        props.onRefreshSingleQuota(quota)
-                                      }}
-                                    />
-                                  ) : null}
-                                </>
-                              ),
                             }}
                           >
                             <VStack
@@ -399,7 +365,7 @@ export function QuotasTab(props: {
             systemImage={filter === "pinned" ? "pin" : "gauge.with.dots.needle.67percent"}
             message={
               filter === "pinned"
-                ? "长按展开后的账号行或进入详情页即可置顶常用账号。"
+                ? "进入账号详情页即可置顶常用账号。"
                 : filter === "attention"
                   ? "剩余额度低于 40% 的账号会自动聚合在此。"
                   : "在 Magpie 接入账号后下拉刷新即可查看。"

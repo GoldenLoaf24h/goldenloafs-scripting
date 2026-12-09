@@ -845,7 +845,15 @@ export function DashboardRootView({
         navigationTitle={meta.navTitle}
         navigationBarTitleDisplayMode="inline"
         refreshable={() => refresh.current(true)}
-        navigationDestination={activeTab === tabId ? makeDestination(0) : undefined}
+        navigationDestination={{
+          isPresented: activeTab === tabId && routeStack.length > 0,
+          onChanged: (presented: boolean) => {
+            if (!presented && activeTab === tabId) {
+              setRouteStack([])
+            }
+          },
+          content: activeTab === tabId && routeStack[0] ? renderRouteAt(0) : <EmptyView />,
+        }}
         toolbar={{
           topBarLeading: isHomeScreen ? (
             <Menu title={meta.title} systemImage={meta.icon}>
