@@ -6,6 +6,7 @@ import {
   HStack,
   Image,
   List,
+  NavigationStack,
   Picker,
   RoundedRectangle,
   Section,
@@ -80,6 +81,14 @@ import { Hairline, HeroGlassCard, insetListRowProps, SurfaceCard } from "./Surfa
 /**
  * 二级页面 1：模型消费、路由省钱、Token 光谱、28 天活跃热力矩阵与 4 维算法效能深度战报
  */
+function sheetToolbar(onDismiss?: () => void) {
+  return onDismiss ? { topBarTrailing: <Button title="完成" action={onDismiss} /> } : undefined
+}
+
+function wrapSheet(page: any, onDismiss?: () => void) {
+  return onDismiss ? <NavigationStack>{page}</NavigationStack> : page
+}
+
 export function AnalyticsDetailView(props: {
   snapshot: DashboardSnapshot
   settings: MagpieSettings
@@ -328,7 +337,7 @@ export function LiveRoutingPortalView(props: {
   settings: MagpieSettings
   zoomNamespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
   navigationTransition?: CommonViewProps["navigationTransition"]
-  navigationDestination?: CommonViewProps["navigationDestination"]
+  childSheet?: CommonViewProps["sheet"]
   onOpenTraceDetail: (trace: NormalizedTraceItem, source?: string) => void
   onOpenTraceStream: (source?: string) => void
 }) {
@@ -360,7 +369,7 @@ export function LiveRoutingPortalView(props: {
       navigationTitle="实时路由轨迹"
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
-      navigationDestination={props.navigationDestination}
+      sheet={props.childSheet}
     >
       <Section>
         <VStack {...insetListRowProps()}>
@@ -504,7 +513,7 @@ export function QuotasPortalView(props: {
   busyAction: string | null
   zoomNamespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
   navigationTransition?: CommonViewProps["navigationTransition"]
-  navigationDestination?: CommonViewProps["navigationDestination"]
+  childSheet?: CommonViewProps["sheet"]
   onChangeSortMode: (mode: QuotaSortMode) => void
   onOpenQuota: (quota: NormalizedQuotaCard, source: string) => void
   onTogglePin: (quotaKey: string) => void
@@ -518,7 +527,7 @@ export function QuotasPortalView(props: {
       navigationTitle="订阅额度"
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
-      navigationDestination={props.navigationDestination}
+      sheet={props.childSheet}
     >
       <QuotasTab
         snapshot={props.snapshot}
@@ -541,7 +550,7 @@ export function QuotasPortalView(props: {
 export function ControlPortalView(
   props: GatewayControlProps & {
     navigationTransition?: CommonViewProps["navigationTransition"]
-    navigationDestination?: CommonViewProps["navigationDestination"]
+    childSheet?: CommonViewProps["sheet"]
   }
 ) {
   return (
@@ -551,7 +560,7 @@ export function ControlPortalView(
       navigationTitle="网关与提供商管控"
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
-      navigationDestination={props.navigationDestination}
+      sheet={props.childSheet}
     >
       <GatewayControlSections
         snapshot={props.snapshot}
@@ -578,7 +587,7 @@ export function HealthPortalView(props: {
   snapshot: DashboardSnapshot
   zoomNamespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
   navigationTransition?: CommonViewProps["navigationTransition"]
-  navigationDestination?: CommonViewProps["navigationDestination"]
+  childSheet?: CommonViewProps["sheet"]
   onOpenMcpDetail: (server: MagpieMcpServer, source: string) => void
 }) {
   return (
@@ -588,7 +597,7 @@ export function HealthPortalView(props: {
       navigationTitle="健康体检"
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
-      navigationDestination={props.navigationDestination}
+      sheet={props.childSheet}
     >
       <HealthTab snapshot={props.snapshot} zoomNamespace={props.zoomNamespace} onOpenMcpDetail={props.onOpenMcpDetail} />
     </List>
@@ -605,6 +614,7 @@ export function ProviderDetailView(props: {
   testResult?: { ok: boolean; message: string }
   navigationTransition?: CommonViewProps["navigationTransition"]
   onTestProvider: (providerId: string, model?: string) => void
+  onDismiss?: () => void
 }) {
   const { provider, snapshot, testResult } = props
   const testing = props.busyAction === `test:${provider.id}`
@@ -639,10 +649,11 @@ export function ProviderDetailView(props: {
         ? SystemTint.warn
         : SystemTint.good
 
-  return (
+  return wrapSheet(
     <List
       listStyle="insetGroup"
       navigationTitle={provider.name || provider.id}
+      toolbar={sheetToolbar(props.onDismiss)}
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
     >
@@ -778,7 +789,8 @@ export function ProviderDetailView(props: {
           <QuietEmptyState systemImage="cube" title="暂无模型列表" message="该通道当前未上报已启用模型清单。" />
         )}
       </Section>
-    </List>
+    </List>,
+    props.onDismiss
   )
 }
 
@@ -789,6 +801,7 @@ export function RoutingGroupDetailView(props: {
   group: MagpieGroupEntry
   iconMap: Record<string, string>
   navigationTransition?: CommonViewProps["navigationTransition"]
+  onDismiss?: () => void
 }) {
   const { group, iconMap } = props
   const members = group.memberInfo && group.memberInfo.length > 0
@@ -796,10 +809,11 @@ export function RoutingGroupDetailView(props: {
     : (group.members ?? []).map((id) => ({ id, ready: true, provider: id.split("/")[0], name: shortModelName(id), model: id }))
   const readyCount = members.filter((m) => m.ready !== false).length
 
-  return (
+  return wrapSheet(
     <List
       listStyle="insetGroup"
       navigationTitle={group.name}
+      toolbar={sheetToolbar(props.onDismiss)}
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
     >
@@ -859,7 +873,8 @@ export function RoutingGroupDetailView(props: {
           </HStack>
         ))}
       </Section>
-    </List>
+    </List>,
+    props.onDismiss
   )
 }
 
@@ -869,15 +884,17 @@ export function RoutingGroupDetailView(props: {
 export function McpServerDetailView(props: {
   server: MagpieMcpServer
   navigationTransition?: CommonViewProps["navigationTransition"]
+  onDismiss?: () => void
 }) {
   const { server } = props
   const okRate = server.calls > 0 ? Math.max(0, (server.calls - server.failed) / server.calls) : 1
   const tools = useMemo(() => [...(server.tools ?? [])].sort((a, b) => b.calls - a.calls), [server.tools])
 
-  return (
+  return wrapSheet(
     <List
       listStyle="insetGroup"
       navigationTitle={server.name}
+      toolbar={sheetToolbar(props.onDismiss)}
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
     >
@@ -941,7 +958,8 @@ export function McpServerDetailView(props: {
           <QuietEmptyState systemImage="wrench" title="暂无工具明细" message="该 MCP 服务尚未记录具体工具调用。" />
         )}
       </Section>
-    </List>
+    </List>,
+    props.onDismiss
   )
 }
 
@@ -953,6 +971,7 @@ export function TraceDetailView(props: {
   snapshot: DashboardSnapshot
   settings: MagpieSettings
   navigationTransition?: CommonViewProps["navigationTransition"]
+  onDismiss?: () => void
 }) {
   const { trace, snapshot, settings } = props
   const accent = !trace.done
@@ -977,10 +996,11 @@ export function TraceDetailView(props: {
   const upstreamId = winner?.providerId || trace.provider
   const upstreamIcon = snapshot.iconMap[upstreamId] || trace.providerIcon || snapshot.iconMap[trace.provider]
 
-  return (
+  return wrapSheet(
     <List
       listStyle="insetGroup"
       navigationTitle="路由链路诊断"
+      toolbar={sheetToolbar(props.onDismiss)}
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
     >
@@ -1124,7 +1144,8 @@ export function TraceDetailView(props: {
           </HStack>
         ) : null}
       </Section>
-    </List>
+    </List>,
+    props.onDismiss
   )
 }
 
@@ -1135,26 +1156,39 @@ export function CandidatePoolDetailView(props: {
   trace: NormalizedTraceItem
   snapshot: DashboardSnapshot
   navigationTransition?: CommonViewProps["navigationTransition"]
+  onDismiss?: () => void
 }) {
   const { trace, snapshot } = props
   const candidates = useMemo(() => mergeCandidateLadder(trace), [trace])
-  return (
+  return wrapSheet(
     <List
       listStyle="insetGroup"
       navigationTitle="供应商优选池"
+      toolbar={sheetToolbar(props.onDismiss)}
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
     >
       <Section>
         <VStack {...insetListRowProps()}>
-          <Text font={Type.caption} foregroundStyle="secondaryLabel" lineSpacing={2}>
-            {`对应请求：${shortModelName(trace.servedModel)} · 同一提供商的多条账号已合并，点击展开查看完整顺位与余额。`}
-          </Text>
+          <HeroGlassCard fill={heroAccentGradient("#5856D6")} spacing={8}>
+            <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
+              <ProviderIcon id={trace.agent} icon={trace.agentIcon || snapshot.iconMap[trace.agent]} name={trace.agent} size={32} />
+              <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                <Text font={Type.title} fontWeight="bold" lineLimit={1}>
+                  {`${trace.groupName || "路由池"} · ${candidates.length} 路候选`}
+                </Text>
+                <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={1}>
+                  {`${trace.agent} 请求 ${shortModelName(trace.requestedModel)} · 命中 ${shortModelName(trace.servedModel)}`}
+                </Text>
+              </VStack>
+            </HStack>
+          </HeroGlassCard>
         </VStack>
       </Section>
 
       <CandidateProviderPoolSection snapshot={snapshot} candidates={candidates} />
-    </List>
+    </List>,
+    props.onDismiss
   )
 }
 
@@ -1166,8 +1200,9 @@ export function TraceStreamDetailView(props: {
   settings: MagpieSettings
   zoomNamespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
   navigationTransition?: CommonViewProps["navigationTransition"]
-  navigationDestination?: CommonViewProps["navigationDestination"]
+  childSheet?: CommonViewProps["sheet"]
   onSelectTrace: (trace: NormalizedTraceItem, source?: string) => void
+  onDismiss?: () => void
 }) {
   const { snapshot, settings } = props
   const [filter, setFilter] = useState<"all" | "active" | "rerouted" | "errors">("all")
@@ -1182,13 +1217,14 @@ export function TraceStreamDetailView(props: {
     return list
   }, [snapshot.traces, filter])
 
-  return (
+  return wrapSheet(
     <List
       listStyle="insetGroup"
       navigationTitle="全部请求轨迹"
+      toolbar={sheetToolbar(props.onDismiss)}
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
-      navigationDestination={props.navigationDestination}
+      sheet={props.childSheet}
     >
       <Section>
         <VStack {...insetListRowProps()}>
@@ -1230,10 +1266,9 @@ export function TraceStreamDetailView(props: {
               <Button
                 key={trace.id}
                 buttonStyle="plain"
-                matchedTransitionSource={props.zoomNamespace ? { namespace: props.zoomNamespace, id: `stream-item:${trace.id}` } : undefined}
                 action={() => {
                   hapticLight()
-                  props.onSelectTrace(trace, `stream-item:${trace.id}`)
+                  props.onSelectTrace(trace)
                 }}
               >
                 <HStack spacing={9} alignment="center" padding={{ vertical: 3 }} frame={{ maxWidth: "infinity" }}>
@@ -1296,6 +1331,7 @@ export function TraceStreamDetailView(props: {
           />
         )}
       </Section>
-    </List>
+    </List>,
+    props.onDismiss
   )
 }

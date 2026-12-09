@@ -4,13 +4,13 @@
   "remoteDefinitionId": null,
   "author": {
     "homepage": "https://github.com/GoldenLoaf24h/goldenloafs-scripting",
-    "name": "GoldenLoaf24h",
+    "name": "GoldenLoaf",
     "email": null
   },
   "permissions": null,
   "color": "rgba(88, 86, 214, 1)",
   "name": "Magpie Dashboard",
-  "version": "6.1.2",
+  "version": "6.1.3",
   "description": "Magpie 远程监控与管控看板：修复抽屉进入详情白屏闪退、多级层级返回、全入口双向 Hero-Zoom 与三端小组件重构",
   "runInApp": true,
   "localizedNames": {
@@ -23,8 +23,8 @@
   "remoteResource": null,
   "entry": "index.tsx",
   "localizedDescriptions": {
-    "zh": "Magpie 远程监控与管控看板：修复抽屉进入详情白屏闪退、多级层级返回、全入口双向 Hero-Zoom 与三端小组件重构",
-    "zh-Hant": "Magpie 遠端監控與管控看板：修復抽屜進入詳情白屏閃退、多級層級返回、全入口雙向 Hero-Zoom 與三端小元件重構",
+    "zh": "v6.1.3：将门户下钻二级/三级详情改为原生 Sheet 层级弹层，彻底消除 iOS 26 嵌套 navigationDestination 失效与白屏死锁，保留逐级返回与抽屉展开状态。",
+    "zh-Hant": "v6.1.3：將門戶下鑽二級/三級詳情改為原生 Sheet 層級彈層，徹底消除 iOS 26 嵌套 navigationDestination 失效與白屏死鎖，保留逐級返回與抽屜展開狀態。",
     "en": "Native iOS Magpie telemetry with crash-free drawer navigation, multi-level back stack, Hero-Zoom portals, and redesigned widgets"
   }
 }

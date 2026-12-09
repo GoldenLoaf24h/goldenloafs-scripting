@@ -516,18 +516,32 @@ export function DashboardRootView({
 
   const activeBusy = busy ?? (current?.error ? "stale" : null)
 
-  function renderRouteAt(depth: number) {
+  function renderRouteAt(depth: number, inSheet = false) {
     const item = routeStack[depth]
     if (!item) return <EmptyView />
-    const childDestination = depth < 2 ? makeDestination(depth + 1) : undefined
+    const childSheet = depth < 2 ? makeChildSheet(depth + 1) : undefined
+    const closeSelf = inSheet
+      ? () => setRouteStack((prev) => (prev.length > depth ? prev.slice(0, depth) : prev))
+      : undefined
+    const navTransition = inSheet ? undefined : zoomTransition(item.source)
 
     if (item.kind === "quota") {
       const selectedQuota = (quotasSnapshot ?? snapshot)?.quotas.find((q) => q.key === item.key)
-      if (!selectedQuota) return <Text padding={20}>暂无额度详情</Text>
+      if (!selectedQuota) {
+        const empty = <Text padding={20}>暂无额度详情</Text>
+        return closeSelf ? (
+          <NavigationStack>
+            <VStack toolbar={{ topBarTrailing: <Button title="完成" action={closeSelf} /> }}>{empty}</VStack>
+          </NavigationStack>
+        ) : (
+          empty
+        )
+      }
       return (
         <QuotaDetailSheet
-          embedded={true}
-          navigationTransition={zoomTransition(item.source)}
+          embedded={!inSheet}
+          onDismiss={closeSelf}
+          navigationTransition={navTransition}
           quota={selectedQuota}
           history={(quotasSnapshot ?? snapshot)?.quotaHistory ?? []}
           settings={settings}
@@ -544,7 +558,7 @@ export function DashboardRootView({
         <AnalyticsDetailView
           snapshot={snapshot}
           settings={settings}
-          navigationTransition={zoomTransition(item.source)}
+          navigationTransition={navTransition}
         />
       )
     }
@@ -555,8 +569,8 @@ export function DashboardRootView({
           snapshot={traceSnapshot}
           settings={settings}
           zoomNamespace={zoom}
-          navigationTransition={zoomTransition(item.source)}
-          navigationDestination={childDestination}
+          navigationTransition={navTransition}
+          childSheet={childSheet}
           onOpenTraceDetail={(t, src) => pushRoute({ kind: "trace", trace: t, source: src ?? `portal-trace:${t.id}` })}
           onOpenTraceStream={(src) => pushRoute({ kind: "stream", source: src ?? "portal-stream" })}
         />
@@ -570,8 +584,8 @@ export function DashboardRootView({
           settings={settings}
           busyAction={activeBusy}
           zoomNamespace={zoom}
-          navigationTransition={zoomTransition(item.source)}
-          navigationDestination={childDestination}
+          navigationTransition={navTransition}
+          childSheet={childSheet}
           onChangeSortMode={changeQuotaSort}
           onOpenQuota={(quota, source) => pushRoute({ kind: "quota", key: quota.key, source })}
           onTogglePin={pinQuota}
@@ -589,8 +603,8 @@ export function DashboardRootView({
           zoomNamespace={zoom}
           busyAction={activeBusy}
           providerTestStatus={testResults}
-          navigationTransition={zoomTransition(item.source)}
-          navigationDestination={childDestination}
+          navigationTransition={navTransition}
+          childSheet={childSheet}
           onOpenGroupDetail={(group, source) => pushRoute({ kind: "group", group, source })}
           onOpenProviderDetail={(provider, source) => pushRoute({ kind: "provider", provider, source })}
           onToggleGatewayPause={toggleGateway}
@@ -607,8 +621,8 @@ export function DashboardRootView({
         <HealthPortalView
           snapshot={healthSnapshot}
           zoomNamespace={zoom}
-          navigationTransition={zoomTransition(item.source)}
-          navigationDestination={childDestination}
+          navigationTransition={navTransition}
+          childSheet={childSheet}
           onOpenMcpDetail={(server, source) => pushRoute({ kind: "mcp", server, source })}
         />
       )
@@ -621,7 +635,8 @@ export function DashboardRootView({
           snapshot={controlSnapshot}
           busyAction={activeBusy}
           testResult={testResults[item.provider.id]}
-          navigationTransition={zoomTransition(item.source)}
+          navigationTransition={navTransition}
+          onDismiss={closeSelf}
           onTestProvider={testProvider}
         />
       )
@@ -632,7 +647,8 @@ export function DashboardRootView({
         <RoutingGroupDetailView
           group={item.group}
           iconMap={(controlSnapshot ?? snapshot)!.iconMap}
-          navigationTransition={zoomTransition(item.source)}
+          navigationTransition={navTransition}
+          onDismiss={closeSelf}
         />
       )
     }
@@ -641,7 +657,8 @@ export function DashboardRootView({
       return (
         <McpServerDetailView
           server={item.server}
-          navigationTransition={zoomTransition(item.source)}
+          navigationTransition={navTransition}
+          onDismiss={closeSelf}
         />
       )
     }
@@ -652,7 +669,8 @@ export function DashboardRootView({
           trace={traceSnapshot.traces.find((t) => t.id === item.trace.id) ?? item.trace}
           snapshot={traceSnapshot}
           settings={settings}
-          navigationTransition={zoomTransition(item.source)}
+          navigationTransition={navTransition}
+          onDismiss={closeSelf}
         />
       )
     }
@@ -662,7 +680,8 @@ export function DashboardRootView({
         <CandidatePoolDetailView
           trace={traceSnapshot.traces.find((t) => t.id === item.trace.id) ?? item.trace}
           snapshot={traceSnapshot}
-          navigationTransition={zoomTransition(item.source)}
+          navigationTransition={navTransition}
+          onDismiss={closeSelf}
         />
       )
     }
@@ -673,8 +692,9 @@ export function DashboardRootView({
           snapshot={traceSnapshot}
           settings={settings}
           zoomNamespace={zoom}
-          navigationTransition={zoomTransition(item.source)}
-          navigationDestination={childDestination}
+          navigationTransition={navTransition}
+          childSheet={childSheet}
+          onDismiss={closeSelf}
           onSelectTrace={(t, src) => pushRoute({ kind: "trace", trace: t, source: src ?? `stream-item:${t.id}` })}
         />
       )
@@ -683,7 +703,7 @@ export function DashboardRootView({
     return <Text padding={20}>暂无详情数据</Text>
   }
 
-  function makeDestination(depth: number) {
+  function makeChildSheet(depth: number) {
     return {
       isPresented: routeStack.length > depth,
       onChanged: (presented: boolean) => {
@@ -691,7 +711,7 @@ export function DashboardRootView({
           setRouteStack((prev) => (prev.length > depth ? prev.slice(0, depth) : prev))
         }
       },
-      content: routeStack[depth] ? renderRouteAt(depth) : <EmptyView />,
+      content: routeStack[depth] ? renderRouteAt(depth, true) : <EmptyView />,
     }
   }
 
