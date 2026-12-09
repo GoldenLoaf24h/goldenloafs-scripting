@@ -326,9 +326,11 @@ export function AnalyticsDetailView(props: {
 export function LiveRoutingPortalView(props: {
   snapshot: DashboardSnapshot
   settings: MagpieSettings
+  zoomNamespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
   navigationTransition?: CommonViewProps["navigationTransition"]
-  onOpenTraceDetail: (trace: NormalizedTraceItem) => void
-  onOpenTraceStream: () => void
+  navigationDestination?: CommonViewProps["navigationDestination"]
+  onOpenTraceDetail: (trace: NormalizedTraceItem, source?: string) => void
+  onOpenTraceStream: (source?: string) => void
 }) {
   const { snapshot, settings } = props
   const [focusedTraceId, setFocusedTraceId] = useState<number | null>(null)
@@ -358,6 +360,7 @@ export function LiveRoutingPortalView(props: {
       navigationTitle="实时路由轨迹"
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
+      navigationDestination={props.navigationDestination}
     >
       <Section>
         <VStack {...insetListRowProps()}>
@@ -369,7 +372,7 @@ export function LiveRoutingPortalView(props: {
             isPinnedHistory={isPinnedHistory}
             activeInFlightCount={activeInFlightCount}
             onClearPinnedHistory={() => setFocusedTraceId(null)}
-            onOpenTraceDetail={(t) => props.onOpenTraceDetail(t)}
+            onOpenTraceDetail={(t) => props.onOpenTraceDetail(t, `portal-stage-trace:${t.id}`)}
           />
         </VStack>
 
@@ -399,9 +402,10 @@ export function LiveRoutingPortalView(props: {
               <Spacer />
               <Button
                 buttonStyle="plain"
+                matchedTransitionSource={props.zoomNamespace ? { namespace: props.zoomNamespace, id: "portal-stream" } : undefined}
                 action={() => {
                   hapticLight()
-                  props.onOpenTraceStream()
+                  props.onOpenTraceStream("portal-stream")
                 }}
               >
                 <Text font={Type.micro} fontWeight="semibold" foregroundStyle={SystemTint.accent}>
@@ -467,9 +471,10 @@ export function LiveRoutingPortalView(props: {
                   </Button>
                   <Button
                     buttonStyle="plain"
+                    matchedTransitionSource={props.zoomNamespace ? { namespace: props.zoomNamespace, id: `portal-trace:${trace.id}` } : undefined}
                     action={() => {
                       hapticLight()
-                      props.onOpenTraceDetail(trace)
+                      props.onOpenTraceDetail(trace, `portal-trace:${trace.id}`)
                     }}
                   >
                     <Image systemName="chevron.right.circle.fill" font={17} foregroundStyle={isFocused ? SystemTint.accent : "tertiaryLabel"} />
@@ -497,7 +502,9 @@ export function QuotasPortalView(props: {
   snapshot: DashboardSnapshot
   settings: MagpieSettings
   busyAction: string | null
+  zoomNamespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
   navigationTransition?: CommonViewProps["navigationTransition"]
+  navigationDestination?: CommonViewProps["navigationDestination"]
   onChangeSortMode: (mode: QuotaSortMode) => void
   onOpenQuota: (quota: NormalizedQuotaCard, source: string) => void
   onTogglePin: (quotaKey: string) => void
@@ -511,10 +518,12 @@ export function QuotasPortalView(props: {
       navigationTitle="订阅额度"
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
+      navigationDestination={props.navigationDestination}
     >
       <QuotasTab
         snapshot={props.snapshot}
         settings={props.settings}
+        namespace={props.zoomNamespace}
         busyAction={props.busyAction}
         onChangeSortMode={props.onChangeSortMode}
         onOpenQuota={props.onOpenQuota}
@@ -532,6 +541,7 @@ export function QuotasPortalView(props: {
 export function ControlPortalView(
   props: GatewayControlProps & {
     navigationTransition?: CommonViewProps["navigationTransition"]
+    navigationDestination?: CommonViewProps["navigationDestination"]
   }
 ) {
   return (
@@ -541,10 +551,12 @@ export function ControlPortalView(
       navigationTitle="网关与提供商管控"
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
+      navigationDestination={props.navigationDestination}
     >
       <GatewayControlSections
         snapshot={props.snapshot}
         settings={props.settings}
+        zoomNamespace={props.zoomNamespace}
         busyAction={props.busyAction}
         providerTestStatus={props.providerTestStatus}
         onOpenGroupDetail={props.onOpenGroupDetail}
@@ -564,7 +576,9 @@ export function ControlPortalView(
  */
 export function HealthPortalView(props: {
   snapshot: DashboardSnapshot
+  zoomNamespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
   navigationTransition?: CommonViewProps["navigationTransition"]
+  navigationDestination?: CommonViewProps["navigationDestination"]
   onOpenMcpDetail: (server: MagpieMcpServer, source: string) => void
 }) {
   return (
@@ -574,8 +588,9 @@ export function HealthPortalView(props: {
       navigationTitle="健康体检"
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
+      navigationDestination={props.navigationDestination}
     >
-      <HealthTab snapshot={props.snapshot} onOpenMcpDetail={props.onOpenMcpDetail} />
+      <HealthTab snapshot={props.snapshot} zoomNamespace={props.zoomNamespace} onOpenMcpDetail={props.onOpenMcpDetail} />
     </List>
   )
 }
@@ -1132,19 +1147,9 @@ export function CandidatePoolDetailView(props: {
     >
       <Section>
         <VStack {...insetListRowProps()}>
-          <HeroGlassCard fill={heroAccentGradient("#5856D6")} spacing={8}>
-            <HStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }}>
-              <ProviderIcon id={trace.agent} icon={trace.agentIcon || snapshot.iconMap[trace.agent]} name={trace.agent} size={32} />
-              <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                <Text font={Type.title} fontWeight="bold" lineLimit={1}>
-                  {`${trace.groupName || "路由池"} · ${candidates.length} 路候选`}
-                </Text>
-                <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={1}>
-                  {`${trace.agent} 请求 ${shortModelName(trace.requestedModel)} · 命中 ${shortModelName(trace.servedModel)}`}
-                </Text>
-              </VStack>
-            </HStack>
-          </HeroGlassCard>
+          <Text font={Type.caption} foregroundStyle="secondaryLabel" lineSpacing={2}>
+            {`对应请求：${shortModelName(trace.servedModel)} · 同一提供商的多条账号已合并，点击展开查看完整顺位与余额。`}
+          </Text>
         </VStack>
       </Section>
 
@@ -1159,8 +1164,10 @@ export function CandidatePoolDetailView(props: {
 export function TraceStreamDetailView(props: {
   snapshot: DashboardSnapshot
   settings: MagpieSettings
+  zoomNamespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
   navigationTransition?: CommonViewProps["navigationTransition"]
-  onSelectTrace: (trace: NormalizedTraceItem) => void
+  navigationDestination?: CommonViewProps["navigationDestination"]
+  onSelectTrace: (trace: NormalizedTraceItem, source?: string) => void
 }) {
   const { snapshot, settings } = props
   const [filter, setFilter] = useState<"all" | "active" | "rerouted" | "errors">("all")
@@ -1181,6 +1188,7 @@ export function TraceStreamDetailView(props: {
       navigationTitle="全部请求轨迹"
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
+      navigationDestination={props.navigationDestination}
     >
       <Section>
         <VStack {...insetListRowProps()}>
@@ -1222,9 +1230,10 @@ export function TraceStreamDetailView(props: {
               <Button
                 key={trace.id}
                 buttonStyle="plain"
+                matchedTransitionSource={props.zoomNamespace ? { namespace: props.zoomNamespace, id: `stream-item:${trace.id}` } : undefined}
                 action={() => {
                   hapticLight()
-                  props.onSelectTrace(trace)
+                  props.onSelectTrace(trace, `stream-item:${trace.id}`)
                 }}
               >
                 <HStack spacing={9} alignment="center" padding={{ vertical: 3 }} frame={{ maxWidth: "infinity" }}>
