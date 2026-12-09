@@ -8,6 +8,8 @@ export type RootTabIndex = 0 | 1 | 2 | 3
 
 export type RoutingSegmentId = "trace" | "control"
 
+export type QuotaSortMode = "abundant" | "urgent" | "pinned" | "name"
+
 export interface MagpieSettings {
   baseUrl: string
   reduceMotion: boolean
@@ -19,6 +21,7 @@ export interface MagpieSettings {
   widgetTransparentStyle: WidgetTransparentStyle
   widgetRefreshMinutes: number
   pinnedQuotaKeys: string[]
+  quotaSortMode: QuotaSortMode
 }
 
 export interface MagpieConnectionConfig {

@@ -103,7 +103,7 @@ function traceSignature(items: DashboardSnapshot["traces"], seq: number): string
 export class DashboardReader {
   private readonly cache = new Map<string, CachedPatch>()
   private readonly inflight = new Map<string, Promise<CachedPatch>>()
-  private readonly lastScopeSnapshot = new Map<string, { sig: string; snapshot: DashboardSnapshot }>()
+  private readonly lastScopeSnapshot = new Map<string, { sig: string; snapshot: DashboardSnapshot; minExpiry: number }>()
   private readonly iconRegistry: Record<string, string> = Object.create(null)
   private iconSnapshot: Record<string, string> = {}
   private traceBuffer: {
@@ -138,10 +138,14 @@ export class DashboardReader {
 
   /**
    * Instant O(1) synchronous SWR peek from shared sub-caches.
-   * Allows zero-spinner tab switches and Hero-Zoom drill-downs while delta refresh runs in background.
+   * Allows zero-spinner tab switches and Hero-Zoom portals while delta refresh runs in background.
    */
   peek(scope: DashboardScope, settings: MagpieSettings): DashboardSnapshot | undefined {
     const period = scope === "widget" ? "today" : settings.period
+    const scopeKey = scope === "overview" || scope === "health" ? `${scope}:${period}` : scope
+    const cachedScope = this.lastScopeSnapshot.get(scopeKey)
+    if (cachedScope) return cachedScope.snapshot
+
     const day = localDateKey()
     const keys =
       scope === "overview"
@@ -214,10 +218,21 @@ export class DashboardReader {
     force = false,
     onPrimary?: (snapshot: DashboardSnapshot) => void
   ): Promise<DashboardSnapshot> {
-    const client = new MagpieRemoteClient(this.config, signal, scope === "widget" ? 7_000 : 12_000)
     const period = scope === "widget" ? "today" : settings.period
     const scopeKey = scope === "overview" || scope === "health" ? `${scope}:${period}` : scope
+    const now = Date.now()
+
+    // O(1) zero-allocation fast-path when every slice in this scope is still fresh
+    if (!force && scope !== "widget") {
+      const cachedScope = this.lastScopeSnapshot.get(scopeKey)
+      if (cachedScope && now < cachedScope.minExpiry) {
+        return cachedScope.snapshot
+      }
+    }
+
+    const client = new MagpieRemoteClient(this.config, signal, scope === "widget" ? 7_000 : 12_000)
     const snapshot = emptySnapshot(period)
+    let minExpiry = Number.POSITIVE_INFINITY
 
     const read = async (
       key: string,
@@ -228,14 +243,15 @@ export class DashboardReader {
     ) => {
       const previous = this.cache.get(key)
       if (!force && previous && Date.now() - previous.at < ttl) {
+        minExpiry = Math.min(minExpiry, previous.at + ttl)
         return { key, value: previous, required }
       }
-      // Deduplicate identical concurrent requests across tabs/portals
       if (!force) {
         const running = this.inflight.get(key)
         if (running) {
           try {
             const value = await running
+            minExpiry = Math.min(minExpiry, value.at + ttl)
             return { key, value, required }
           } catch (error) {
             if (signal.aborted || (error instanceof MagpieApiError && error.isAuthError)) throw error
@@ -261,6 +277,7 @@ export class DashboardReader {
       try {
         const value = await work
         if (signal.aborted) throw new Error("刷新已取消")
+        minExpiry = Math.min(minExpiry, value.at + ttl)
         return { key, value, required }
       } catch (error) {
         if (signal.aborted || (error instanceof MagpieApiError && error.isAuthError)) throw error
@@ -419,7 +436,6 @@ export class DashboardReader {
               ]
             : scope === "trace"
               ? [
-                  // Heavy metadata stays cached for 90-120s so 2s polling only hits lightweight /api/trace!
                   state(false, 90_000),
                   providers(90_000),
                   quotas(false),
@@ -492,7 +508,6 @@ export class DashboardReader {
         throw (auth ?? failures[0]).reason
       }
 
-      // Compute combined structural signature; if identical to last returned snapshot, reuse exact reference!
       const sigParts: string[] = [pending ? "P" : "F"]
       for (const result of results) {
         if (result.status !== "fulfilled") continue
@@ -500,9 +515,11 @@ export class DashboardReader {
         sigParts.push(`${key}=${value?.sig ?? value?.at ?? "none"}${warning ? `!${warning}` : ""}`)
       }
       const combinedSig = sigParts.join("|")
+      const resolvedExpiry = Number.isFinite(minExpiry) ? minExpiry : Date.now() + 5_000
       if (!force && !pending) {
         const prev = this.lastScopeSnapshot.get(scopeKey)
         if (prev && prev.sig === combinedSig) {
+          prev.minExpiry = resolvedExpiry
           return prev.snapshot
         }
       }
@@ -525,7 +542,7 @@ export class DashboardReader {
       next.fetchedAt = new Date(oldest).toISOString()
 
       if (!pending) {
-        this.lastScopeSnapshot.set(scopeKey, { sig: combinedSig, snapshot: next })
+        this.lastScopeSnapshot.set(scopeKey, { sig: combinedSig, snapshot: next, minExpiry: resolvedExpiry })
       }
       return next
     }

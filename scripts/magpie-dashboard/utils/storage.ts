@@ -2,6 +2,7 @@ import { Widget } from "scripting"
 import type {
   MagpieConnectionConfig,
   MagpieSettings,
+  QuotaSortMode,
   WidgetSnapshotPayload,
 } from "../models/types"
 import { parseMagpieConnectionInput } from "./format"
@@ -23,10 +24,15 @@ export const DEFAULT_SETTINGS: MagpieSettings = {
   widgetTransparentStyle: "auto",
   widgetRefreshMinutes: 20,
   pinnedQuotaKeys: [],
+  quotaSortMode: "abundant",
 }
 
 function clampSetting(value: number, min: number, max: number, fallback: number): number {
   return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback
+}
+
+function normalizeSortMode(mode: unknown): QuotaSortMode {
+  return mode === "urgent" || mode === "pinned" || mode === "name" ? mode : "abundant"
 }
 
 export function loadSettings(): MagpieSettings {
@@ -50,6 +56,7 @@ export function loadSettings(): MagpieSettings {
         pinnedQuotaKeys: Array.isArray(settings.pinnedQuotaKeys)
           ? settings.pinnedQuotaKeys.filter((key) => typeof key === "string")
           : [],
+        quotaSortMode: normalizeSortMode(settings.quotaSortMode),
       }
     }
   } catch {}
@@ -74,6 +81,7 @@ export function saveSettings(next: MagpieSettings): boolean {
       pinnedQuotaKeys: Array.isArray(next.pinnedQuotaKeys)
         ? [...new Set(next.pinnedQuotaKeys.filter((k) => typeof k === "string" && k.length > 0))]
         : [],
+      quotaSortMode: normalizeSortMode(next.quotaSortMode),
     }
     return Storage.set(SETTINGS_KEY, clean)
   } catch {

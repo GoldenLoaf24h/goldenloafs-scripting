@@ -15,8 +15,9 @@ import {
   type DynamicShapeStyle,
   type VirtualNode,
 } from "scripting"
-import { spacedChartLabels } from "../utils/format"
-import { isReducedMotion, Motion } from "../utils/motion"
+import { formatCount, formatTokensCompact, spacedChartLabels } from "../utils/format"
+import { isReducedMotion, Motion, scheduleReveal } from "../utils/motion"
+import type { HeatmapSummary, SpectrumSegment } from "../utils/scoring"
 import { quotaHealthToneLabel, Radius, remainingQuotaColor, SystemTint, Type } from "../utils/theme"
 
 export function StatusDot(props: { color: DynamicShapeStyle; size?: number }) {
@@ -64,7 +65,7 @@ export function QuotaHealthPill(props: { remainingPercent: number; isExhausted: 
 }
 
 /**
- * Animated circular progress ring with silky 0 -> target sweep on initial mount.
+ * Animated circular progress ring with batched wave-scheduled 0 -> target sweep.
  */
 export function ProgressRing(props: {
   fraction: number
@@ -88,8 +89,7 @@ export function ProgressRing(props: {
       setRevealed(true)
       return
     }
-    const id = setTimeout(() => setRevealed(true), 36 + (props.delayMs ?? 0))
-    return () => clearTimeout(id)
+    return scheduleReveal(props.delayMs ?? 0, () => setRevealed(true))
   }, [shouldAnimate, props.delayMs])
 
   const displayed = revealed ? target : 0
@@ -129,8 +129,7 @@ export function ProgressRing(props: {
 }
 
 /**
- * GPU-composited capsule progress bar that smoothly grows from 0 -> target on mount
- * with spring physics and optional stagger delay.
+ * GPU-composited capsule progress bar with batched wave-scheduled 0 -> target spring growth.
  */
 export function QuotaProgressBar(props: {
   fraction: number
@@ -152,8 +151,7 @@ export function QuotaProgressBar(props: {
       setRevealed(true)
       return
     }
-    const id = setTimeout(() => setRevealed(true), 32 + (props.delayMs ?? 0))
-    return () => clearTimeout(id)
+    return scheduleReveal(props.delayMs ?? 0, () => setRevealed(true))
   }, [shouldAnimate, props.delayMs])
 
   const displayed = revealed ? target : 0
@@ -174,7 +172,7 @@ export function QuotaProgressBar(props: {
 }
 
 /**
- * Staggered zero-to-target vertical bar column for radar / bar histograms.
+ * Staggered zero-to-target vertical bar column for radar / histograms.
  */
 export function AnimatedBarColumn(props: {
   fraction: number
@@ -193,8 +191,7 @@ export function AnimatedBarColumn(props: {
       setRevealed(true)
       return
     }
-    const id = setTimeout(() => setRevealed(true), 40 + (props.delayMs ?? 0))
-    return () => clearTimeout(id)
+    return scheduleReveal(props.delayMs ?? 0, () => setRevealed(true))
   }, [shouldAnimate, props.delayMs])
 
   const displayed = revealed ? target : 0.02
@@ -228,8 +225,7 @@ export function AnimatedChartReveal(props: {
       setRevealed(true)
       return
     }
-    const id = setTimeout(() => setRevealed(true), 48 + (props.delayMs ?? 0))
-    return () => clearTimeout(id)
+    return scheduleReveal(props.delayMs ?? 40, () => setRevealed(true))
   }, [shouldAnimate, props.delayMs])
 
   const anim = shouldAnimate ? Motion.chartGrow() : undefined
@@ -242,6 +238,145 @@ export function AnimatedChartReveal(props: {
       animation={anim ? { animation: anim, value: revealed } : undefined}
     >
       {props.children}
+    </VStack>
+  )
+}
+
+/**
+ * Animated multi-segment Token Composition Spectrum Bar (Cache / Input / Reasoning / Output).
+ */
+export function AnimatedSpectrumBar(props: { segments: SpectrumSegment[]; height?: number }) {
+  const { segments } = props
+  const height = props.height ?? 10
+  const shouldAnimate = !isReducedMotion()
+  const [revealed, setRevealed] = useState(!shouldAnimate)
+
+  useEffect(() => {
+    if (!shouldAnimate) {
+      setRevealed(true)
+      return
+    }
+    return scheduleReveal(40, () => setRevealed(true))
+  }, [shouldAnimate])
+
+  if (segments.length === 0) return null
+  const anim = shouldAnimate ? Motion.chartGrow() : undefined
+
+  return (
+    <VStack alignment="leading" spacing={9} frame={{ maxWidth: "infinity" }}>
+      <HStack
+        spacing={2.5}
+        frame={{ maxWidth: "infinity", height }}
+        scaleEffect={{ x: revealed ? 1 : 0.04, y: 1, anchor: "leading" }}
+        opacity={revealed ? 1 : 0.2}
+        animation={anim ? { animation: anim, value: revealed } : undefined}
+      >
+        {segments.map((seg) => (
+          <Capsule
+            key={seg.key}
+            fill={seg.color}
+            frame={{ maxWidth: "infinity", height }}
+            layoutPriority={Math.round(seg.fraction * 100)}
+          />
+        ))}
+      </HStack>
+
+      <HStack spacing={10} alignment="center" frame={{ maxWidth: "infinity" }}>
+        {segments.map((seg) => (
+          <VStack key={seg.key} alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            <HStack spacing={4} alignment="center">
+              <Circle fill={seg.color} frame={{ width: 6, height: 6 }} />
+              <Text font={10} foregroundStyle="secondaryLabel" lineLimit={1}>
+                {seg.label}
+              </Text>
+            </HStack>
+            <Text font={Type.caption} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} lineLimit={1}>
+              {`${Math.round(seg.fraction * 100)}%`}
+            </Text>
+            <Text font={9.5} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+              {formatTokensCompact(seg.tokens)}
+            </Text>
+          </VStack>
+        ))}
+      </HStack>
+    </VStack>
+  )
+}
+
+/**
+ * 28-day GitHub-style Activity Heatmap Matrix built from /api/heatmap telemetry.
+ */
+export function ActivityHeatmapGrid(props: { summary: HeatmapSummary }) {
+  const { summary } = props
+  const shouldAnimate = !isReducedMotion()
+  const [revealed, setRevealed] = useState(!shouldAnimate)
+
+  useEffect(() => {
+    if (!shouldAnimate) {
+      setRevealed(true)
+      return
+    }
+    return scheduleReveal(80, () => setRevealed(true))
+  }, [shouldAnimate])
+
+  if (summary.weeks.length === 0) return null
+  const anim = shouldAnimate ? Motion.chartGrow() : undefined
+
+  const levelOpacity = (level: 0 | 1 | 2 | 3 | 4) =>
+    level === 0 ? 0.08 : level === 1 ? 0.28 : level === 2 ? 0.52 : level === 3 ? 0.76 : 1.0
+
+  return (
+    <VStack alignment="leading" spacing={9} frame={{ maxWidth: "infinity" }}>
+      <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+        <Text font={Type.caption} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+          {`近 28 天活跃 ${summary.activeDays} 天 · 累计 ${formatCount(summary.totalCalls)} 次`}
+        </Text>
+        <Spacer />
+        {summary.peakDay && summary.peakDay.calls > 0 ? (
+          <Text font={Type.micro} fontWeight="semibold" foregroundStyle={SystemTint.good} monospacedDigit={true}>
+            {`峰值 ${summary.peakDay.calls}`}
+          </Text>
+        ) : null}
+      </HStack>
+
+      <VStack
+        spacing={5}
+        frame={{ maxWidth: "infinity" }}
+        scaleEffect={{ x: 1, y: revealed ? 1 : 0.65, anchor: "bottom" }}
+        opacity={revealed ? 1 : 0.1}
+        animation={anim ? { animation: anim, value: revealed } : undefined}
+      >
+        {summary.weeks.map((week, wIdx) => (
+          <HStack key={wIdx} spacing={5} frame={{ maxWidth: "infinity" }}>
+            {week.map((cell, cIdx) => (
+              <RoundedRectangle
+                key={`${wIdx}:${cIdx}:${cell.date}`}
+                cornerRadius={4}
+                style="continuous"
+                fill={cell.level === 0 ? "systemGray" : SystemTint.good}
+                opacity={levelOpacity(cell.level)}
+                frame={{ maxWidth: "infinity", height: 18 }}
+              />
+            ))}
+          </HStack>
+        ))}
+      </VStack>
+
+      <HStack spacing={4} alignment="center" frame={{ maxWidth: "infinity" }}>
+        <Spacer />
+        <Text font={9.5} foregroundStyle="secondaryLabel">低</Text>
+        {([0, 1, 2, 3, 4] as const).map((lvl) => (
+          <RoundedRectangle
+            key={lvl}
+            cornerRadius={2.5}
+            style="continuous"
+            fill={lvl === 0 ? "systemGray" : SystemTint.good}
+            opacity={levelOpacity(lvl)}
+            frame={{ width: 10, height: 10 }}
+          />
+        ))}
+        <Text font={9.5} foregroundStyle="secondaryLabel">高</Text>
+      </HStack>
     </VStack>
   )
 }

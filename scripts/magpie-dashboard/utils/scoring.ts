@@ -1,4 +1,11 @@
-import type { DashboardSnapshot, NormalizedQuotaCard } from "../models/types"
+import type {
+  DashboardSnapshot,
+  MagpieHeatmapDay,
+  MagpieProviderEntry,
+  MagpieUsageResponse,
+  NormalizedQuotaCard,
+  QuotaSortMode,
+} from "../models/types"
 import type { Color } from "scripting"
 import { computeCacheHitRatio } from "./format"
 import { SystemTint } from "./theme"
@@ -25,6 +32,55 @@ export interface ProviderAffinity {
   color: Color
 }
 
+export interface ProviderQuotaGroup {
+  groupKey: string
+  providerId: string
+  displayName: string
+  icon?: string
+  accounts: NormalizedQuotaCard[]
+  hasRealWindows: boolean
+  avgRemainingPercent: number
+  maxRemainingPercent: number
+  minRemainingPercent: number
+  exhaustedCount: number
+  pinnedCount: number
+  anyPinned: boolean
+}
+
+export interface VendorProviderGroup {
+  groupKey: string
+  vendorId: string
+  displayName: string
+  icon?: string
+  providers: MagpieProviderEntry[]
+  readyCount: number
+  offCount: number
+  cooldownCount: number
+  totalModels: number
+}
+
+export interface SpectrumSegment {
+  key: string
+  label: string
+  tokens: number
+  fraction: number
+  color: Color
+}
+
+export interface HeatmapSummary {
+  weeks: Array<Array<{ date: string; calls: number; tokens: number; cost: number; level: 0 | 1 | 2 | 3 | 4 }>>
+  totalCalls: number
+  activeDays: number
+  peakDay?: { date: string; calls: number }
+}
+
+export const QUOTA_SORT_LABELS: Record<QuotaSortMode, string> = {
+  abundant: "充足优先",
+  urgent: "告急优先",
+  pinned: "置顶优先",
+  name: "名称排序",
+}
+
 function clamp(n: number, min = 0, max = 100): number {
   if (!Number.isFinite(n)) return min
   return Math.max(min, Math.min(max, n))
@@ -44,7 +100,7 @@ function scoreColor(score: number): Color {
 export function computeGatewayIntelligence(snapshot: DashboardSnapshot): GatewayIntelligence {
   const { usage, saved, quotas, cooldowns } = snapshot
 
-  // 1. Stability (30%): error rate, retry overhead, and active cooldown penalties
+  // 1. Stability (30%)
   const calls = Math.max(0, usage.calls || 0)
   const errorRate = calls > 0 ? (usage.errors || 0) / calls : 0
   const retryRate = calls > 0 ? (usage.retried || 0) / calls : 0
@@ -59,7 +115,7 @@ export function computeGatewayIntelligence(snapshot: DashboardSnapshot): Gateway
         ? `${cooldowns.length} 路冷却中`
         : "运行平稳"
 
-  // 2. Cost & Cache Efficiency (30%): routing savings ratio + prompt cache hit ratio
+  // 2. Cost & Cache Efficiency (30%)
   const savedUsd = Math.max(0, (saved.alone || 0) - (saved.cost || 0))
   const savedRatio = saved.alone > 0 ? clamp((savedUsd / saved.alone) * 100) : 0
   const cacheHit = computeCacheHitRatio(usage.input, usage.cache_read)
@@ -82,7 +138,7 @@ export function computeGatewayIntelligence(snapshot: DashboardSnapshot): Gateway
           ? `智能路由省 ${Math.round(savedRatio)}%`
           : "待样本累积"
 
-  // 3. Velocity (20%): TTFT curve + decode tok/s throughput
+  // 3. Velocity (20%)
   const avgTtft = usage.timed && usage.timed > 0 ? (usage.ttft_ms || 0) / usage.timed : 0
   const decodeTps =
     usage.decode_ms && usage.decode_ms > 0 && usage.decode_out && usage.decode_out > 0
@@ -103,7 +159,7 @@ export function computeGatewayIntelligence(snapshot: DashboardSnapshot): Gateway
         ? `首字 ${(avgTtft / 1000).toFixed(1)}s`
         : "待测量"
 
-  // 4. Quota Runway (20%): average remaining headroom + critical low-quota penalty
+  // 4. Quota Runway (20%)
   const realQuotas = quotas.filter((q) => q.hasRealWindows)
   const avgRem = realQuotas.length
     ? realQuotas.reduce((sum, q) => sum + q.worstRemainingPercent, 0) / realQuotas.length
@@ -187,7 +243,7 @@ export function computeProviderAffinity(params: {
 }
 
 /**
- * Evaluates quota urgency score for quick prioritization.
+ * Evaluates quota urgency label for quick prioritization.
  */
 export function quotaUrgencyLabel(quota: NormalizedQuotaCard): string | null {
   if (!quota.hasRealWindows) return null
@@ -195,4 +251,200 @@ export function quotaUrgencyLabel(quota: NormalizedQuotaCard): string | null {
   if (quota.worstRemainingPercent <= 15) return "极速预警"
   if (quota.worstRemainingPercent <= 35) return "偏紧"
   return null
+}
+
+/**
+ * Sorts normalized quota cards by user-selected mode.
+ * Default "abundant" surfaces the healthiest/most abundant accounts first.
+ */
+export function sortQuotasByMode(quotas: NormalizedQuotaCard[], mode: QuotaSortMode): NormalizedQuotaCard[] {
+  const copy = [...quotas]
+  copy.sort((a, b) => {
+    if (mode === "pinned" && a.pinned !== b.pinned) {
+      return a.pinned ? -1 : 1
+    }
+    if (mode === "name") {
+      return a.name.localeCompare(b.name) || a.user.localeCompare(b.user)
+    }
+    if (a.hasRealWindows !== b.hasRealWindows) {
+      return a.hasRealWindows ? -1 : 1
+    }
+    if (mode === "urgent") {
+      if (a.isExhausted !== b.isExhausted) return a.isExhausted ? -1 : 1
+      return a.worstRemainingPercent - b.worstRemainingPercent || a.name.localeCompare(b.name)
+    }
+    // "abundant" (and secondary sort for "pinned"): highest remaining % first
+    const remDiff = b.primaryWindow.remainingPercent - a.primaryWindow.remainingPercent
+    if (Math.abs(remDiff) > 0.5) return remDiff
+    return b.worstRemainingPercent - a.worstRemainingPercent || a.name.localeCompare(b.name)
+  })
+  return copy
+}
+
+/**
+ * Groups quota accounts by provider into collapsible provider cards, sorted by mode.
+ */
+export function groupQuotasByProvider(quotas: NormalizedQuotaCard[], mode: QuotaSortMode): ProviderQuotaGroup[] {
+  const sorted = sortQuotasByMode(quotas, mode)
+  const map = new Map<string, ProviderQuotaGroup>()
+  const groups: ProviderQuotaGroup[] = []
+
+  for (const q of sorted) {
+    const rawKey = (q.name || q.provider || "unknown").trim().toLowerCase()
+    let grp = map.get(rawKey)
+    if (!grp) {
+      grp = {
+        groupKey: `qgrp:${rawKey}`,
+        providerId: q.provider,
+        displayName: q.name || q.provider,
+        icon: q.icon,
+        accounts: [],
+        hasRealWindows: false,
+        avgRemainingPercent: 0,
+        maxRemainingPercent: 0,
+        minRemainingPercent: 100,
+        exhaustedCount: 0,
+        pinnedCount: 0,
+        anyPinned: false,
+      }
+      map.set(rawKey, grp)
+      groups.push(grp)
+    }
+    grp.accounts.push(q)
+    if (!grp.icon && q.icon) grp.icon = q.icon
+    if (q.pinned) {
+      grp.pinnedCount++
+      grp.anyPinned = true
+    }
+    if (q.hasRealWindows) {
+      grp.hasRealWindows = true
+      if (q.isExhausted || q.worstRemainingPercent <= 0) grp.exhaustedCount++
+    }
+  }
+
+  for (const grp of groups) {
+    const real = grp.accounts.filter((a) => a.hasRealWindows)
+    if (real.length > 0) {
+      const sum = real.reduce((s, a) => s + a.primaryWindow.remainingPercent, 0)
+      grp.avgRemainingPercent = Math.round(sum / real.length)
+      grp.maxRemainingPercent = Math.round(Math.max(...real.map((a) => a.primaryWindow.remainingPercent)))
+      grp.minRemainingPercent = Math.round(Math.min(...real.map((a) => a.worstRemainingPercent)))
+    } else {
+      grp.avgRemainingPercent = 0
+      grp.maxRemainingPercent = 0
+      grp.minRemainingPercent = 0
+    }
+  }
+
+  groups.sort((a, b) => {
+    if (mode === "pinned" && a.anyPinned !== b.anyPinned) return a.anyPinned ? -1 : 1
+    if (mode === "name") return a.displayName.localeCompare(b.displayName)
+    if (a.hasRealWindows !== b.hasRealWindows) return a.hasRealWindows ? -1 : 1
+    if (mode === "urgent") {
+      return a.minRemainingPercent - b.minRemainingPercent || a.displayName.localeCompare(b.displayName)
+    }
+    return b.avgRemainingPercent - a.avgRemainingPercent || b.maxRemainingPercent - a.maxRemainingPercent
+  })
+
+  return groups
+}
+
+/**
+ * Groups provider entries by vendor/preset into collapsible vendor cards.
+ */
+export function groupProvidersByVendor(providers: MagpieProviderEntry[]): VendorProviderGroup[] {
+  const map = new Map<string, VendorProviderGroup>()
+  const groups: VendorProviderGroup[] = []
+
+  for (const p of providers) {
+    const vendorName = (p.preset || p.name || p.id || "unknown").split(/[\s(/（-]/)[0]?.trim() || p.name || p.id
+    const key = vendorName.toLowerCase()
+    let grp = map.get(key)
+    if (!grp) {
+      grp = {
+        groupKey: `vgrp:${key}`,
+        vendorId: p.id,
+        displayName: p.name && p.name.length <= 18 ? p.name : vendorName,
+        icon: p.icon,
+        providers: [],
+        readyCount: 0,
+        offCount: 0,
+        cooldownCount: 0,
+        totalModels: 0,
+      }
+      map.set(key, grp)
+      groups.push(grp)
+    }
+    grp.providers.push(p)
+    if (!grp.icon && p.icon) grp.icon = p.icon
+    if (p.off) grp.offCount++
+    else if (p.ready !== false) grp.readyCount++
+    const restLists = p.accountRests ? Object.values(p.accountRests) : []
+    const keyRests = (p.keyList ?? []).filter((k) => k.rest).length
+    grp.cooldownCount += restLists.reduce((s, arr) => s + (arr?.length || 0), 0) + keyRests
+    grp.totalModels += p.models?.length || 0
+  }
+
+  groups.sort((a, b) => b.readyCount - a.readyCount || b.providers.length - a.providers.length || a.displayName.localeCompare(b.displayName))
+  return groups
+}
+
+/**
+ * Computes proportional Token Composition segments from usage telemetry.
+ */
+export function computeTokenSpectrum(usage: MagpieUsageResponse): SpectrumSegment[] {
+  const cacheRead = Math.max(0, usage.cache_read || 0)
+  const rawInput = Math.max(0, (usage.input || 0) - cacheRead)
+  const reasoning = Math.max(0, usage.reasoning || 0)
+  const output = Math.max(0, (usage.output || 0) - reasoning)
+  const total = cacheRead + rawInput + reasoning + output
+  if (total <= 0) return []
+
+  const items: Array<{ key: string; label: string; tokens: number; color: Color }> = [
+    { key: "cache", label: "缓存命中", tokens: cacheRead, color: SystemTint.good },
+    { key: "input", label: "净输入", tokens: rawInput, color: SystemTint.accent },
+    { key: "reasoning", label: "深度思考", tokens: reasoning, color: SystemTint.warn },
+    { key: "output", label: "输出生成", tokens: output, color: SystemTint.info },
+  ]
+  return items
+    .filter((i) => i.tokens > 0)
+    .map((i) => ({ ...i, fraction: i.tokens / total }))
+}
+
+/**
+ * Builds a compact 28-day (4x7) activity heatmap matrix from Magpie /api/heatmap data.
+ */
+export function computeHeatmapSummary(days: MagpieHeatmapDay[]): HeatmapSummary {
+  const recent = days.slice(-28)
+  if (recent.length === 0) return { weeks: [], totalCalls: 0, activeDays: 0 }
+
+  let maxCalls = 0
+  let totalCalls = 0
+  let activeDays = 0
+  let peakDay: { date: string; calls: number } | undefined
+
+  for (const d of recent) {
+    const c = Math.max(0, d.calls || 0)
+    totalCalls += c
+    if (c > 0) activeDays++
+    if (c > maxCalls) {
+      maxCalls = c
+      peakDay = { date: d.date, calls: c }
+    }
+  }
+
+  const cells = recent.map((d) => {
+    const c = Math.max(0, d.calls || 0)
+    const ratio = maxCalls > 0 ? c / maxCalls : 0
+    const level: 0 | 1 | 2 | 3 | 4 =
+      c <= 0 ? 0 : ratio < 0.25 ? 1 : ratio < 0.55 ? 2 : ratio < 0.8 ? 3 : 4
+    return { date: d.date, calls: c, tokens: d.tokens || 0, cost: d.cost || 0, level }
+  })
+
+  const weeks: HeatmapSummary["weeks"] = []
+  for (let i = 0; i < cells.length; i += 7) {
+    weeks.push(cells.slice(i, i + 7))
+  }
+
+  return { weeks, totalCalls, activeDays, peakDay }
 }
