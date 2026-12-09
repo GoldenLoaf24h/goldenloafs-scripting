@@ -36,17 +36,21 @@ import type {
   RoutingSegmentId,
 } from "../models/types"
 import { MagpieApiError, MagpieRemoteClient } from "../services/magpie_client"
-import { DashboardReader, refreshQuotasBatch, type DashboardScope } from "../services/snapshot"
+import { buildWidgetPayload, DashboardReader, refreshQuotasBatch, type DashboardScope } from "../services/snapshot"
 import { buildDemoSnapshot } from "../utils/demo"
 import { hapticError, hapticSelection, hapticSuccess, Motion, runWithSpring, setReducedMotion } from "../utils/motion"
 import {
   clearConnectionConfig,
+  clearOverviewCache,
   clearWidgetSnapshot,
   loadConnectionConfig,
+  loadOverviewCache,
   loadSettings,
   requestWidgetReload,
   saveConnectionConfig,
+  saveOverviewCache,
   saveSettings,
+  saveWidgetSnapshot,
 } from "../utils/storage"
 import { adaptiveProminentButtonStyle, spendHeroGradient, supportsZoomTransition, SystemTint, Type } from "../utils/theme"
 import {
@@ -167,7 +171,14 @@ export function DashboardRootView({
           ([key, reading]) => key.startsWith("overview:") && reading.reader === reader && reading.data
         )?.[1].data
       : undefined
-  const data = demo ?? current?.data ?? peeked ?? lastOverview
+  const diskCachedOverview = useMemo(
+    () =>
+      !demo && scope === "overview" && connection && !current?.data && !peeked && !lastOverview
+        ? loadOverviewCache(connection.baseUrl, settings.period) ?? undefined
+        : undefined,
+    [demo, scope, connection, current?.data, peeked, lastOverview, settings.period]
+  )
+  const data = demo ?? current?.data ?? peeked ?? lastOverview ?? diskCachedOverview
 
   const withPins = (snap?: DashboardSnapshot): DashboardSnapshot | undefined => {
     if (!snap || !snap.quotas.length || settings.pinnedQuotaKeys.length === 0) return snap
@@ -224,30 +235,41 @@ export function DashboardRootView({
     }
   }, [])
 
-  // Staggered silent warm-prefetch of trace/control/health once Overview settles so every Bento Hero-Zoom opens at 0ms
+  const prefetchedKeys = useRef<Set<string>>(new Set())
   useEffect(() => {
-    if (!reader || settings.demoMode || scope !== "overview" || !current?.data) return
+    prefetchedKeys.current.clear()
+  }, [reader, settings.period])
+
+  // Staggered silent warm-prefetch of trace/control/health/heatmap (zero re-trigger storm)
+  const overviewSettled = Boolean(current?.data && !current.data.detailsPending)
+  useEffect(() => {
+    if (!reader || settings.demoMode || scope !== "overview" || !overviewSettled) return
     const controller = new AbortController()
     const timers: Array<ReturnType<typeof setTimeout>> = []
     const plan: Array<{ targetScope: DashboardScope; key: string; delay: number }> = [
-      { targetScope: "trace", key: "trace", delay: 220 },
-      { targetScope: "control", key: "control", delay: 480 },
-      { targetScope: "health", key: `health:${settings.period}`, delay: 740 },
+      { targetScope: "trace", key: "trace", delay: 60 },
+      { targetScope: "control", key: "control", delay: 140 },
+      { targetScope: "health", key: `health:${settings.period}`, delay: 240 },
+      { targetScope: "heatmap", key: "heatmap", delay: 380 },
     ]
     for (const item of plan) {
-      if (readings[item.key]?.reader === reader && readings[item.key]?.data) continue
+      if (prefetchedKeys.current.has(item.key)) continue
+      prefetchedKeys.current.add(item.key)
       const t = setTimeout(() => {
         if (controller.signal.aborted || !alive.current) return
         void reader
           .read(item.targetScope, latest.current.settings, controller.signal, false)
           .then((next) => {
             if (controller.signal.aborted || !alive.current) return
+            if (item.targetScope === "heatmap") return
             setReadings((prev) => {
               if (prev[item.key]?.reader === reader && prev[item.key]?.data === next) return prev
               return { ...prev, [item.key]: { reader, data: next } }
             })
           })
-          .catch(() => {})
+          .catch(() => {
+            prefetchedKeys.current.delete(item.key)
+          })
       }, item.delay)
       timers.push(t)
     }
@@ -255,7 +277,7 @@ export function DashboardRootView({
       for (const t of timers) clearTimeout(t)
       controller.abort()
     }
-  }, [reader, settings.demoMode, settings.period, scope, current?.data, readings])
+  }, [reader, settings.demoMode, settings.period, scope, overviewSettled])
 
   useEffect(() => {
     let live = true
@@ -287,6 +309,12 @@ export function DashboardRootView({
           if (primary && prior?.reader === reader && prior.data) return previous
           return { ...previous, [query]: { reader, data: next } }
         })
+        if (!primary && scope === "overview" && latest.current.connection) {
+          saveOverviewCache(latest.current.connection.baseUrl, next)
+          if (next.period === "today") {
+            saveWidgetSnapshot(buildWidgetPayload(next, latest.current.settings))
+          }
+        }
       }
 
       const promise = reader
@@ -390,6 +418,7 @@ export function DashboardRootView({
     setRouteStack([])
     setReadings({})
     setTestResults({})
+    clearOverviewCache()
     clearWidgetSnapshot()
     requestWidgetReload()
     return true

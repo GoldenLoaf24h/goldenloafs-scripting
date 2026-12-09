@@ -1,15 +1,13 @@
 import {
-  AreaChart,
   Button,
   Capsule,
-  Chart,
   HStack,
   Image,
   LazyHStack,
   LazyVGrid,
-  LineChart,
   Menu,
   Picker,
+  RoundedRectangle,
   ScrollView,
   Section,
   Spacer,
@@ -40,6 +38,7 @@ import { hapticLight, hapticSelection, Motion, runWithSpring } from "../utils/mo
 import { computeGatewayIntelligence, QUOTA_SORT_LABELS, sortQuotasByMode } from "../utils/scoring"
 import {
   QUOTA_SCALE,
+  Radius,
   remainingQuotaColor,
   spendHeroGradient,
   SystemTint,
@@ -47,14 +46,15 @@ import {
 } from "../utils/theme"
 import {
   AnimatedBarColumn,
-  AnimatedChartReveal,
+  HeroSparkBars,
   InlineBanner,
   ProgressRing,
+  QuotaProgressBar,
   StatusDot,
   StatusPill,
 } from "./Primitives"
 import { ProviderIcon } from "./ProviderIcon"
-import { HeroGlassCard, insetListRowProps, SurfaceCard } from "./Surface"
+import { Hairline, HeroGlassCard, insetListRowProps, SurfaceCard } from "./Surface"
 
 const PLOT_HEIGHT = 64
 const BAR_COL_WIDTH = 54
@@ -76,6 +76,7 @@ export function OverviewTab(props: {
   const { snapshot, settings, zoomNamespace } = props
   const { usage, saved, fetchedAt, fxRate } = snapshot
   const roll = Motion.metricRoll()
+  const heroAnim = Motion.heroSpring()
 
   const intel = useMemo(() => computeGatewayIntelligence(snapshot), [snapshot])
   const realQuotas = useMemo(
@@ -97,16 +98,20 @@ export function OverviewTab(props: {
   const savedUsd = Math.max(0, (saved.alone || 0) - (saved.cost || 0))
   const savedPct = saved.alone > 0 && savedUsd > 0 ? Math.round((savedUsd / saved.alone) * 100) : 0
   const cacheShare = usage.input || usage.cache_read ? computeCacheHitRatio(usage.input, usage.cache_read) : null
+  const cachePct = cacheShare !== null ? Math.round(cacheShare * 100) : null
+  const totalTokens =
+    (usage.input || 0) +
+    (usage.output || 0) +
+    (usage.cache_read || 0) +
+    (usage.cache_write || 0) +
+    (usage.reasoning || 0)
   const avgTtft = usage.timed && usage.timed > 0 ? (usage.ttft_ms || 0) / usage.timed : 0
   const decodeSpeed = formatDecodeSpeed(usage.decode_out, usage.decode_ms)
 
-  const heroSparkline = useMemo(() => {
-    const pts = (usage.series ?? []).slice(-16)
-    return pts.map((b, i) => ({
-      label: b.label || String(i),
-      value: Math.max(0, Number(b.calls) || 0),
-    }))
-  }, [usage.series])
+  const heroSparkValues = useMemo(
+    () => (usage.series ?? []).slice(-12).map((b) => Math.max(0, Number(b.calls) || 0)),
+    [usage.series]
+  )
 
   const gatewayLabel = snapshot.gatewayPaused
     ? "网关已暂停"
@@ -115,11 +120,21 @@ export function OverviewTab(props: {
       : "网关未知"
   const gatewayTint = snapshot.gatewayRunning && !snapshot.gatewayPaused ? SystemTint.good : SystemTint.warn
   const spendText = formatMoney(usage.cost, settings.currency, fxRate)
+  const totalTokensText = formatTokensCompact(totalTokens)
+  const cachePctText = cachePct !== null ? `${cachePct}%` : "—"
+  const cacheTint =
+    cachePct === null
+      ? SystemTint.accent
+      : cachePct >= 75
+        ? SystemTint.good
+        : cachePct >= 45
+          ? SystemTint.accent
+          : SystemTint.warn
   const hasLiveTraffic = snapshot.traffic.requests > 0 || snapshot.traffic.up > 0 || snapshot.traffic.down > 0
 
   return (
     <>
-      {/* 1. 一屏总览主仪表舱（含算法效能评分 + 实时带宽脉冲 + 动画趋势图，点击双向缩放进深度战报） */}
+      {/* 1. 一屏总览主仪表舱（费用 · 消耗 Token · 缓存率 黄金三联 + 零桥接开销微脉冲柱图） */}
       <Section>
         <VStack {...insetListRowProps()}>
           <HeroGlassCard fill={spendHeroGradient(savedUsd > 0, snapshot.gatewayPaused)} spacing={12}>
@@ -162,7 +177,7 @@ export function OverviewTab(props: {
               value={settings.period}
               onChanged={(val: string) => {
                 hapticSelection()
-                runWithSpring(() => props.onChangePeriod(val as UsagePeriod), Motion.heroSpring())
+                runWithSpring(() => props.onChangePeriod(val as UsagePeriod), heroAnim)
               }}
             >
               <Text tag="today">今日</Text>
@@ -178,77 +193,152 @@ export function OverviewTab(props: {
                 props.onOpenAnalyticsDetail("overview-hero-analytics")
               }}
             >
-              <HStack alignment="bottom" spacing={12} frame={{ maxWidth: "infinity" }}>
-                <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                  <HStack spacing={4} alignment="center">
-                    <Text font={Type.caption} foregroundStyle="secondaryLabel">
-                      {`${friendlyPeriodLabel(snapshot.period)}路由实花`}
+              <VStack spacing={11} frame={{ maxWidth: "infinity" }}>
+                {/* 主视觉行：今日费用 + 省钱胶囊 + 120Hz 微脉冲柱图 */}
+                <HStack alignment="bottom" spacing={12} frame={{ maxWidth: "infinity" }}>
+                  <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                    <HStack spacing={4} alignment="center">
+                      <Text font={Type.caption} foregroundStyle="secondaryLabel">
+                        {`${friendlyPeriodLabel(snapshot.period)}费用`}
+                      </Text>
+                      <Image systemName="chevron.right" font={9.5} foregroundStyle="tertiaryLabel" />
+                    </HStack>
+                    <Text
+                      font={Type.hero}
+                      fontWeight="bold"
+                      fontDesign="rounded"
+                      monospacedDigit={true}
+                      foregroundStyle="label"
+                      lineLimit={1}
+                      minScaleFactor={0.72}
+                      contentTransition={roll ? "numericText" : undefined}
+                      animation={roll ? { animation: roll, value: spendText } : undefined}
+                    >
+                      {spendText}
                     </Text>
-                    <Image systemName="chevron.right" font={9.5} foregroundStyle="tertiaryLabel" />
-                  </HStack>
-                  <Text
-                    font={Type.hero}
-                    fontWeight="bold"
-                    fontDesign="rounded"
-                    monospacedDigit={true}
-                    foregroundStyle="label"
-                    lineLimit={1}
-                    minScaleFactor={0.72}
-                    contentTransition={roll ? "numericText" : undefined}
-                    animation={roll ? { animation: roll, value: spendText } : undefined}
-                  >
-                    {spendText}
-                  </Text>
-                  {savedUsd > 0 ? (
-                    <StatusPill
-                      label={`已省 ${formatMoney(savedUsd, settings.currency, fxRate)}${savedPct > 0 ? ` · ${savedPct}%` : ""}`}
-                      color={SystemTint.good}
-                      icon="sparkles"
-                    />
-                  ) : (
-                    <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
-                      {`${formatCount(usage.calls)} 次调用 · ${intel.headline}`}
-                    </Text>
-                  )}
-                </VStack>
+                    {savedUsd > 0 ? (
+                      <StatusPill
+                        label={`已省 ${formatMoney(savedUsd, settings.currency, fxRate)}${savedPct > 0 ? ` · ${savedPct}%` : ""}`}
+                        color={SystemTint.good}
+                        icon="sparkles"
+                      />
+                    ) : (
+                      <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                        {`${formatCount(usage.calls)} 次调用 · ${intel.headline}`}
+                      </Text>
+                    )}
+                  </VStack>
 
-                {heroSparkline.length >= 3 ? (
-                  <AnimatedChartReveal delayMs={40}>
-                    <Chart frame={{ width: 106, height: 52 }} chartLegend="hidden" chartXAxis="hidden" chartYAxis="hidden">
-                      <AreaChart
-                        marks={heroSparkline.map((pt) => ({
-                          label: pt.label,
-                          value: pt.value,
-                          interpolationMethod: "monotone",
-                          foregroundStyle: savedUsd > 0 ? "rgba(52,199,89,0.22)" : "rgba(88,86,214,0.22)",
-                        }))}
-                      />
-                      <LineChart
-                        marks={heroSparkline.map((pt) => ({
-                          label: pt.label,
-                          value: pt.value,
-                          interpolationMethod: "monotone",
-                          foregroundStyle: savedUsd > 0 ? SystemTint.good : SystemTint.accent,
-                          lineStyle: { lineWidth: 2, lineCap: "round" },
-                        }))}
-                      />
-                    </Chart>
-                  </AnimatedChartReveal>
-                ) : (
-                  <ProgressRing
-                    fraction={intel.total / 100}
-                    size={50}
-                    lineWidth={5}
-                    color={intel.gradeColor}
-                    glow={true}
-                    delayMs={40}
-                  >
-                    <Text font={13} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} foregroundStyle="label">
-                      {`${intel.total}`}
+                  {heroSparkValues.some((v) => v > 0) ? (
+                    <HeroSparkBars values={heroSparkValues} positive={savedUsd > 0} width={100} height={46} />
+                  ) : (
+                    <ProgressRing
+                      fraction={intel.total / 100}
+                      size={48}
+                      lineWidth={4.5}
+                      color={intel.gradeColor}
+                      glow={true}
+                      delayMs={16}
+                    >
+                      <Text font={13} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} foregroundStyle="label">
+                        {`${intel.total}`}
+                      </Text>
+                    </ProgressRing>
+                  )}
+                </HStack>
+
+                {/* 核心三联玻璃遥测底座：消耗 Token · 缓存命中率 · 调用/首字 */}
+                <HStack
+                  alignment="center"
+                  spacing={0}
+                  padding={{ horizontal: 6, vertical: 9 }}
+                  frame={{ maxWidth: "infinity" }}
+                  background={<RoundedRectangle cornerRadius={Radius.inner} style="continuous" fill={SystemTint.badgeBg} opacity={0.55} />}
+                >
+                  <VStack alignment="center" spacing={2.5} frame={{ maxWidth: "infinity" }}>
+                    <HStack spacing={3} alignment="center">
+                      <Image systemName="bolt.fill" font={9} foregroundStyle={SystemTint.accent} />
+                      <Text font={9.5} fontWeight="medium" foregroundStyle="secondaryLabel" lineLimit={1}>
+                        消耗 Token
+                      </Text>
+                    </HStack>
+                    <Text
+                      font={15}
+                      fontWeight="bold"
+                      fontDesign="rounded"
+                      monospacedDigit={true}
+                      foregroundStyle="label"
+                      lineLimit={1}
+                      minScaleFactor={0.78}
+                      contentTransition={roll ? "numericText" : undefined}
+                      animation={roll ? { animation: roll, value: totalTokensText } : undefined}
+                    >
+                      {totalTokensText}
                     </Text>
-                  </ProgressRing>
-                )}
-              </HStack>
+                    <Text font={9} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+                      {`出 ${formatTokensCompact(usage.output || 0)}`}
+                    </Text>
+                  </VStack>
+
+                  <Hairline vertical={true} height={34} />
+
+                  <VStack alignment="center" spacing={2.5} frame={{ maxWidth: "infinity" }}>
+                    <HStack spacing={3} alignment="center">
+                      <Image systemName="memorychip" font={9} foregroundStyle={cacheTint} />
+                      <Text font={9.5} fontWeight="medium" foregroundStyle="secondaryLabel" lineLimit={1}>
+                        缓存率
+                      </Text>
+                    </HStack>
+                    <Text
+                      font={15}
+                      fontWeight="bold"
+                      fontDesign="rounded"
+                      monospacedDigit={true}
+                      foregroundStyle={cacheTint}
+                      lineLimit={1}
+                      contentTransition={roll ? "numericText" : undefined}
+                      animation={roll ? { animation: roll, value: cachePctText } : undefined}
+                    >
+                      {cachePctText}
+                    </Text>
+                    <VStack padding={{ horizontal: 12 }} frame={{ maxWidth: "infinity" }}>
+                      <QuotaProgressBar
+                        fraction={cacheShare ?? 0}
+                        tint={cacheTint}
+                        height={3}
+                        delayMs={32}
+                      />
+                    </VStack>
+                  </VStack>
+
+                  <Hairline vertical={true} height={34} />
+
+                  <VStack alignment="center" spacing={2.5} frame={{ maxWidth: "infinity" }}>
+                    <HStack spacing={3} alignment="center">
+                      <Image systemName="waveform.path.ecg" font={9} foregroundStyle={SystemTint.info} />
+                      <Text font={9.5} fontWeight="medium" foregroundStyle="secondaryLabel" lineLimit={1}>
+                        调用次数
+                      </Text>
+                    </HStack>
+                    <Text
+                      font={15}
+                      fontWeight="bold"
+                      fontDesign="rounded"
+                      monospacedDigit={true}
+                      foregroundStyle="label"
+                      lineLimit={1}
+                      minScaleFactor={0.78}
+                      contentTransition={roll ? "numericText" : undefined}
+                      animation={roll ? { animation: roll, value: `${usage.calls}` } : undefined}
+                    >
+                      {formatCount(usage.calls)}
+                    </Text>
+                    <Text font={9} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+                      {avgTtft > 0 ? `首字 ${formatLatency(avgTtft)}` : `命中 ${formatTokensCompact(usage.cache_read || 0)}`}
+                    </Text>
+                  </VStack>
+                </HStack>
+              </VStack>
             </Button>
 
             {usage.errors > 0 ? (
@@ -302,12 +392,12 @@ export function OverviewTab(props: {
                     fraction={cacheShare ?? intel.total / 100}
                     size={40}
                     lineWidth={4.5}
-                    color={cacheShare !== null ? SystemTint.accent : intel.gradeColor}
+                    color={cacheShare !== null ? cacheTint : intel.gradeColor}
                     glow={true}
-                    delayMs={40}
+                    delayMs={16}
                   >
                     <Text font={10.5} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} foregroundStyle="label">
-                      {cacheShare === null ? `${intel.total}` : `${Math.round(cacheShare * 100)}%`}
+                      {cachePct !== null ? `${cachePct}%` : `${intel.total}`}
                     </Text>
                   </ProgressRing>
                   <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
@@ -453,7 +543,7 @@ export function OverviewTab(props: {
                     systemImage={settings.quotaSortMode === mode ? "checkmark" : undefined}
                     action={() => {
                       hapticSelection()
-                      runWithSpring(() => props.onChangeQuotaSort(mode), Motion.heroSpring())
+                      runWithSpring(() => props.onChangeQuotaSort(mode), heroAnim)
                     }}
                   />
                 ))}
@@ -480,7 +570,7 @@ export function OverviewTab(props: {
           <VStack {...insetListRowProps()}>
             <SurfaceCard spacing={8} padding={12}>
               <ScrollView axes="horizontal" scrollIndicator="hidden" frame={{ height: PLOT_HEIGHT + 56 }}>
-                <LazyHStack alignment="bottom" spacing={6} animation={Motion.heroSpring() ? { animation: Motion.heroSpring()!, value: `${settings.quotaSortMode}:${settings.period}` } : undefined}>
+                <LazyHStack alignment="bottom" spacing={6} animation={heroAnim ? { animation: heroAnim, value: `${settings.quotaSortMode}:${settings.period}` } : undefined}>
                   {realQuotas.map((quota, idx) => {
                     const pct = Math.round(quota.primaryWindow.remainingPercent)
                     const barColor = remainingQuotaColor(pct, quota.isExhausted)
@@ -514,7 +604,7 @@ export function OverviewTab(props: {
                               color={barColor}
                               width={24}
                               height={PLOT_HEIGHT}
-                              delayMs={Math.min(280, idx * 40)}
+                              delayMs={Math.min(112, idx * 16)}
                             />
                           </VStack>
                           <ProviderIcon id={quota.provider} icon={quota.icon} name={quota.name} size={24} />

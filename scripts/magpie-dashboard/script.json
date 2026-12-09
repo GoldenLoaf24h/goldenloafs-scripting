@@ -4,14 +4,14 @@
   "remoteDefinitionId": null,
   "author": {
     "homepage": "https://github.com/GoldenLoaf24h/goldenloafs-scripting",
-    "name": "GoldenLoaf",
+    "name": "GoldenLoaf24h",
     "email": null
   },
   "permissions": null,
   "color": "rgba(88, 86, 214, 1)",
   "name": "Magpie Dashboard",
-  "version": "6.1.3",
-  "description": "Magpie 远程监控与管控看板：修复抽屉进入详情白屏闪退、多级层级返回、全入口双向 Hero-Zoom 与三端小组件重构",
+  "version": "6.2.0",
+  "description": "Magpie 远程监控与管控看板：今日费用/消耗 Token/缓存率主页与小组件升级、0ms 磁盘 SWR 冷启动秒开与 120Hz 弹性动效",
   "runInApp": true,
   "localizedNames": {
     "en": "Magpie Dashboard",
@@ -23,8 +23,8 @@
   "remoteResource": null,
   "entry": "index.tsx",
   "localizedDescriptions": {
-    "zh": "v6.1.3：将门户下钻二级/三级详情改为原生 Sheet 层级弹层，彻底消除 iOS 26 嵌套 navigationDestination 失效与白屏死锁，保留逐级返回与抽屉展开状态。",
-    "zh-Hant": "v6.1.3：將門戶下鑽二級/三級詳情改為原生 Sheet 層級彈層，徹底消除 iOS 26 嵌套 navigationDestination 失效與白屏死鎖，保留逐級返回與抽屜展開狀態。",
-    "en": "Native iOS Magpie telemetry with crash-free drawer navigation, multi-level back stack, Hero-Zoom portals, and redesigned widgets"
+    "zh": "v6.2.0：主页与三端/锁屏小组件全面升级呈现今日费用、消耗 Token 与缓存率；新增 0ms 磁盘 SWR 冷启动秒开、修复预热循环、移除首页重型图表桥接、升级 16ms 120Hz 弹性动效曲线。",
+    "zh-Hant": "v6.2.0：主頁與三端/鎖屏小元件全面升級呈現今日費用、消耗 Token 與快取率；新增 0ms 磁碟 SWR 冷啟動秒開、修復預熱循環、移除首頁重型圖表橋接、升級 16ms 120Hz 彈性動效曲線。",
+    "en": "Native iOS Magpie telemetry with Token/Cache/Cost hero & widgets, 0ms disk SWR cold start, and 120Hz spring motion"
   }
 }
