@@ -8,6 +8,7 @@ import {
   LazyHStack,
   LazyVGrid,
   LineChart,
+  Menu,
   Picker,
   ScrollView,
   Section,
@@ -21,11 +22,12 @@ import type {
   DashboardSnapshot,
   MagpieSettings,
   NormalizedQuotaCard,
-  RoutingSegmentId,
+  QuotaSortMode,
   UsagePeriod,
 } from "../models/types"
 import {
   computeCacheHitRatio,
+  formatBytes,
   formatClockHHMM,
   formatCount,
   formatDecodeSpeed,
@@ -35,7 +37,7 @@ import {
   friendlyPeriodLabel,
 } from "../utils/format"
 import { hapticLight, hapticSelection, Motion, runWithSpring } from "../utils/motion"
-import { computeGatewayIntelligence } from "../utils/scoring"
+import { computeGatewayIntelligence, QUOTA_SORT_LABELS, sortQuotasByMode } from "../utils/scoring"
 import {
   QUOTA_SCALE,
   remainingQuotaColor,
@@ -56,25 +58,30 @@ import { HeroGlassCard, insetListRowProps, SurfaceCard } from "./Surface"
 
 const PLOT_HEIGHT = 64
 const BAR_COL_WIDTH = 54
+const SORT_OPTIONS: QuotaSortMode[] = ["abundant", "urgent", "pinned", "name"]
 
 export function OverviewTab(props: {
   snapshot: DashboardSnapshot
   settings: MagpieSettings
   zoomNamespace?: NonNullable<CommonViewProps["matchedTransitionSource"]>["namespace"]
   onChangePeriod: (period: UsagePeriod) => void
-  onOpenQuotas: () => void
+  onChangeQuotaSort: (mode: QuotaSortMode) => void
+  onOpenQuotasPortal: (source: string) => void
   onOpenQuotaDetail: (quota: NormalizedQuotaCard, source: string) => void
   onOpenAnalyticsDetail: (source: string) => void
   onOpenLiveRoutingPortal: (source: string) => void
-  onOpenRouting: (segment: RoutingSegmentId) => void
-  onOpenHealth: () => void
+  onOpenControlPortal: (source: string) => void
+  onOpenHealthPortal: (source: string) => void
 }) {
   const { snapshot, settings, zoomNamespace } = props
   const { usage, saved, fetchedAt, fxRate } = snapshot
   const roll = Motion.metricRoll()
 
   const intel = useMemo(() => computeGatewayIntelligence(snapshot), [snapshot])
-  const realQuotas = useMemo(() => snapshot.quotas.filter((q) => q.hasRealWindows), [snapshot.quotas])
+  const realQuotas = useMemo(
+    () => sortQuotasByMode(snapshot.quotas.filter((q) => q.hasRealWindows), settings.quotaSortMode),
+    [snapshot.quotas, settings.quotaSortMode]
+  )
   const avgRemaining = useMemo(
     () =>
       realQuotas.length
@@ -108,22 +115,25 @@ export function OverviewTab(props: {
       : "网关未知"
   const gatewayTint = snapshot.gatewayRunning && !snapshot.gatewayPaused ? SystemTint.good : SystemTint.warn
   const spendText = formatMoney(usage.cost, settings.currency, fxRate)
+  const hasLiveTraffic = snapshot.traffic.requests > 0 || snapshot.traffic.up > 0 || snapshot.traffic.down > 0
 
   return (
     <>
-      {/* 1. 一屏总览主仪表舱（含算法效能评分环 + 动画趋势图，点击缩放进二级深度战报） */}
+      {/* 1. 一屏总览主仪表舱（含算法效能评分 + 实时带宽脉冲 + 动画趋势图，点击双向缩放进深度战报） */}
       <Section>
         <VStack {...insetListRowProps()}>
           <HeroGlassCard fill={spendHeroGradient(savedUsd > 0, snapshot.gatewayPaused)} spacing={12}>
-            <HStack alignment="center" spacing={8} frame={{ maxWidth: "infinity" }}>
+            <HStack alignment="center" spacing={6} frame={{ maxWidth: "infinity" }}>
               <HStack spacing={6} alignment="center">
                 <StatusDot color={gatewayTint} size={7} />
                 <Text font={Type.caption} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
                   {gatewayLabel}
                 </Text>
-                {snapshot.traffic.requests > 0 ? (
-                  <Text font={Type.micro} fontWeight="semibold" foregroundStyle={SystemTint.accent} monospacedDigit={true} lineLimit={1}>
-                    {`· ${snapshot.traffic.requests} 并发`}
+                {hasLiveTraffic ? (
+                  <Text font={9.5} fontWeight="semibold" foregroundStyle={SystemTint.accent} monospacedDigit={true} lineLimit={1}>
+                    {snapshot.traffic.requests > 0
+                      ? `· ${snapshot.traffic.requests} 并发`
+                      : `· ↑${formatBytes(snapshot.traffic.up)} ↓${formatBytes(snapshot.traffic.down)}`}
                   </Text>
                 ) : null}
               </HStack>
@@ -203,7 +213,7 @@ export function OverviewTab(props: {
                 </VStack>
 
                 {heroSparkline.length >= 3 ? (
-                  <AnimatedChartReveal delayMs={60}>
+                  <AnimatedChartReveal delayMs={40}>
                     <Chart frame={{ width: 106, height: 52 }} chartLegend="hidden" chartXAxis="hidden" chartYAxis="hidden">
                       <AreaChart
                         marks={heroSparkline.map((pt) => ({
@@ -231,7 +241,7 @@ export function OverviewTab(props: {
                     lineWidth={5}
                     color={intel.gradeColor}
                     glow={true}
-                    delayMs={60}
+                    delayMs={40}
                   >
                     <Text font={13} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} foregroundStyle="label">
                       {`${intel.total}`}
@@ -261,7 +271,7 @@ export function OverviewTab(props: {
           </HeroGlassCard>
         </VStack>
 
-        {/* 2. 2×2 多级入口 Bento 矩阵（支持双向 Hero-Zoom 推入与弹回） */}
+        {/* 2. 2×2 全量双向 Hero-Zoom Bento 矩阵（全部 4 个入口均有来有回） */}
         <VStack {...insetListRowProps()} padding={{ top: 10 }}>
           <LazyVGrid
             columns={[
@@ -270,7 +280,7 @@ export function OverviewTab(props: {
             ]}
             spacing={10}
           >
-            {/* Portal 1: 深度分析与算法效能评分（Hero-Zoom 双向） */}
+            {/* Portal 1: 缓存与战报（Hero-Zoom 双向） */}
             <Button
               buttonStyle="plain"
               matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: "overview-analytics-tile" } : undefined}
@@ -305,14 +315,14 @@ export function OverviewTab(props: {
                       {formatTokensCompact(usage.cache_read || 0)}
                     </Text>
                     <Text font={10} foregroundStyle="secondaryLabel" lineLimit={1}>
-                      {`效能 ${intel.total} · 全模型`}
+                      {`效能 ${intel.total} · 热力图`}
                     </Text>
                   </VStack>
                 </HStack>
               </SurfaceCard>
             </Button>
 
-            {/* Portal 2: 实时路由（真正双向 Hero-Zoom 推入与返回动画！） */}
+            {/* Portal 2: 实时路由（Hero-Zoom 双向） */}
             <Button
               buttonStyle="plain"
               matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: "overview-live-routing" } : undefined}
@@ -343,19 +353,23 @@ export function OverviewTab(props: {
               </SurfaceCard>
             </Button>
 
-            {/* Portal 3: 网关与 Agent 管控 */}
+            {/* Portal 3: 网关管控（Hero-Zoom 双向） */}
             <Button
               buttonStyle="plain"
+              matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: "overview-control-tile" } : undefined}
               action={() => {
                 hapticLight()
-                props.onOpenRouting("control")
+                props.onOpenControlPortal("overview-control-tile")
               }}
             >
               <SurfaceCard padding={13} spacing={7}>
                 <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-                  <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel">
-                    网关管控
-                  </Text>
+                  <HStack spacing={4} alignment="center">
+                    <StatusDot color={snapshot.cooldowns.length > 0 ? SystemTint.warn : SystemTint.good} size={6} />
+                    <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel">
+                      网关管控
+                    </Text>
+                  </HStack>
                   <Spacer />
                   <Image systemName="chevron.right" font={10} foregroundStyle="tertiaryLabel" />
                 </HStack>
@@ -376,19 +390,23 @@ export function OverviewTab(props: {
               </SurfaceCard>
             </Button>
 
-            {/* Portal 4: 上下文与 MCP 体检 */}
+            {/* Portal 4: 健康体检（Hero-Zoom 双向） */}
             <Button
               buttonStyle="plain"
+              matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: "overview-health-tile" } : undefined}
               action={() => {
                 hapticLight()
-                props.onOpenHealth()
+                props.onOpenHealthPortal("overview-health-tile")
               }}
             >
               <SurfaceCard padding={13} spacing={7}>
                 <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-                  <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel">
-                    健康体检
-                  </Text>
+                  <HStack spacing={4} alignment="center">
+                    <StatusDot color={attentionCount > 0 ? SystemTint.warn : SystemTint.accent} size={6} />
+                    <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel">
+                      健康体检
+                    </Text>
+                  </HStack>
                   <Spacer />
                   <Image systemName="chevron.right" font={10} foregroundStyle="tertiaryLabel" />
                 </HStack>
@@ -406,17 +424,52 @@ export function OverviewTab(props: {
         </VStack>
       </Section>
 
-      {/* 3. 紧凑横向额度雷达条（波浪式从无到有向上伸长 + 轻点缩放进二级详情） */}
+      {/* 3. 账号额度雷达（默认充足优先 + 二级自定义排序菜单 + 全部入口双向 Hero-Zoom） */}
       {realQuotas.length > 0 ? (
         <Section
           header={
-            <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+            <HStack alignment="center" spacing={8} frame={{ maxWidth: "infinity" }}>
               <Text>账号额度雷达</Text>
               <Spacer />
-              <Button buttonStyle="plain" action={props.onOpenQuotas}>
+              <Menu
+                label={
+                  <HStack
+                    spacing={3.5}
+                    alignment="center"
+                    padding={{ horizontal: 7, vertical: 2.5 }}
+                    background={<Capsule fill={SystemTint.badgeBg} />}
+                  >
+                    <Image systemName="arrow.up.arrow.down" font={9} foregroundStyle="secondaryLabel" />
+                    <Text font={Type.micro} fontWeight="medium" foregroundStyle="secondaryLabel">
+                      {QUOTA_SORT_LABELS[settings.quotaSortMode]}
+                    </Text>
+                  </HStack>
+                }
+              >
+                {SORT_OPTIONS.map((mode) => (
+                  <Button
+                    key={mode}
+                    title={QUOTA_SORT_LABELS[mode]}
+                    systemImage={settings.quotaSortMode === mode ? "checkmark" : undefined}
+                    action={() => {
+                      hapticSelection()
+                      runWithSpring(() => props.onChangeQuotaSort(mode), Motion.heroSpring())
+                    }}
+                  />
+                ))}
+              </Menu>
+
+              <Button
+                buttonStyle="plain"
+                matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: "overview-quotas-all" } : undefined}
+                action={() => {
+                  hapticLight()
+                  props.onOpenQuotasPortal("overview-quotas-all")
+                }}
+              >
                 <HStack spacing={3} alignment="center">
-                  <Text font={Type.caption} foregroundStyle={SystemTint.accent}>
-                    {avgRemaining !== null ? `均余 ${avgRemaining}% · 全部` : "全部额度"}
+                  <Text font={Type.caption} fontWeight="semibold" foregroundStyle={SystemTint.accent}>
+                    {avgRemaining !== null ? `均余 ${avgRemaining}%` : "全部"}
                   </Text>
                   <Image systemName="chevron.right" font={10} foregroundStyle={SystemTint.accent} />
                 </HStack>
@@ -461,7 +514,7 @@ export function OverviewTab(props: {
                               color={barColor}
                               width={24}
                               height={PLOT_HEIGHT}
-                              delayMs={Math.min(300, idx * 34)}
+                              delayMs={Math.min(280, idx * 40)}
                             />
                           </VStack>
                           <ProviderIcon id={quota.provider} icon={quota.icon} name={quota.name} size={24} />
