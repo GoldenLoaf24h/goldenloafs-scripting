@@ -1,14 +1,17 @@
 import { Widget } from "scripting"
 import type {
+  DashboardSnapshot,
   MagpieConnectionConfig,
   MagpieSettings,
   QuotaSortMode,
+  UsagePeriod,
   WidgetSnapshotPayload,
 } from "../models/types"
 import { parseMagpieConnectionInput } from "./format"
 
 const SETTINGS_KEY = "magpie-dashboard:settings:v1"
 const WIDGET_SNAPSHOT_KEY = "magpie-dashboard:widget-snapshot:v2"
+const OVERVIEW_CACHE_KEY = "magpie-dashboard:overview-cache:v1"
 const KEYCHAIN_CONNECTION = "magpie-dashboard:connection:v2"
 const KEYCHAIN_WEB_KEY = "magpie-dashboard:web-key:v1"
 const KEYCHAIN_BASE_URL = "magpie-dashboard:base-url:v1"
@@ -161,5 +164,66 @@ export function saveWidgetSnapshot(snapshot: WidgetSnapshotPayload): boolean {
 export function clearWidgetSnapshot(): void {
   try {
     Storage.remove(WIDGET_SNAPSHOT_KEY)
+  } catch {}
+}
+
+interface StoredOverviewCache {
+  origin: string
+  period: UsagePeriod
+  savedAt: number
+  snapshot: DashboardSnapshot
+}
+
+export function loadOverviewCache(origin: string, period: UsagePeriod): DashboardSnapshot | null {
+  try {
+    const saved = Storage.get<StoredOverviewCache>(OVERVIEW_CACHE_KEY)
+    if (
+      saved &&
+      saved.origin === origin &&
+      saved.period === period &&
+      saved.snapshot &&
+      typeof saved.snapshot === "object" &&
+      Date.now() - Number(saved.savedAt || 0) < 12 * 3600_000
+    ) {
+      return saved.snapshot
+    }
+  } catch {}
+  return null
+}
+
+export function saveOverviewCache(origin: string, snapshot: DashboardSnapshot): boolean {
+  try {
+    const compact: DashboardSnapshot = {
+      ...snapshot,
+      usage: {
+        ...snapshot.usage,
+        series: (snapshot.usage.series ?? []).slice(-24),
+        models: (snapshot.usage.models ?? []).slice(0, 12),
+      },
+      saved: {
+        ...snapshot.saved,
+        days: (snapshot.saved.days ?? []).slice(-14),
+      },
+      heatmap: [],
+      quotaHistory: [],
+      traces: [],
+      contextAgents: [],
+      mcp: null,
+      detailsPending: false,
+    }
+    return Storage.set(OVERVIEW_CACHE_KEY, {
+      origin,
+      period: snapshot.period,
+      savedAt: Date.now(),
+      snapshot: compact,
+    } satisfies StoredOverviewCache)
+  } catch {
+    return false
+  }
+}
+
+export function clearOverviewCache(): void {
+  try {
+    Storage.remove(OVERVIEW_CACHE_KEY)
   } catch {}
 }

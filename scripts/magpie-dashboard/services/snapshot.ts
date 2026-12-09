@@ -20,7 +20,7 @@ import {
   sortQuotaCards,
 } from "./normalizers"
 
-export type DashboardScope = "overview" | "quotas" | "trace" | "control" | "health" | "widget"
+export type DashboardScope = "overview" | "quotas" | "trace" | "control" | "health" | "widget" | "heatmap"
 
 function emptySnapshot(period: MagpieSettings["period"]): DashboardSnapshot {
   return {
@@ -337,7 +337,7 @@ export class DashboardReader {
         required
       )
 
-    const providers = (ttl = 60_000) =>
+    const providers = (ttl = 90_000) =>
       read("providers", "供应商状态", ttl, async () => {
         const raw = await client.getProviders()
         const list = normalizeProviders(safeRecords(raw?.providers))
@@ -377,7 +377,7 @@ export class DashboardReader {
       read(
         `usage:${period}:${day}`,
         "用量",
-        20_000,
+        25_000,
         async () => {
           const usage = await client.getUsage(period)
           const u = {
@@ -399,7 +399,7 @@ export class DashboardReader {
         },
         true
       ),
-      read(`savings:${period}:${day}`, "省钱统计", 60_000, async () => {
+      read(`savings:${period}:${day}`, "省钱统计", 90_000, async () => {
         const saved = await client.getGroupsSaved(period)
         const s = {
           ...saved,
@@ -417,12 +417,8 @@ export class DashboardReader {
       scope === "overview"
         ? [
             ...overview(),
-            providers(60_000),
+            providers(90_000),
             quotas(false),
-            read(`heatmap:${day}`, "历史热力图", 300_000, async () => {
-              const days = safeRecords((await client.getHeatmap())?.days) as any
-              return { patch: { heatmap: days }, sig: `hm:${days.length}` }
-            }),
           ]
         : scope === "widget"
           ? [...overview(), quotas(true), providers(60_000)]
@@ -497,8 +493,17 @@ export class DashboardReader {
                       return { patch: { mcp }, sig: `mc:${mcp?.calls ?? 0}:${mcp?.failed ?? 0}` }
                     }),
                   ]
+    const finalTasks =
+      scope === "heatmap"
+        ? [
+            read(`heatmap:${day}`, "历史热力图", 600_000, async () => {
+              const days = safeRecords((await client.getHeatmap())?.days) as any
+              return { patch: { heatmap: days }, sig: `hm:${days.length}` }
+            }),
+          ]
+        : tasks
 
-    const complete = Promise.allSettled(tasks)
+    const complete = Promise.allSettled(finalTasks)
     const assemble = (results: Awaited<typeof complete>, pending = false): DashboardSnapshot => {
       if (signal.aborted) throw new Error("刷新已取消")
       const failures = results.filter((item): item is PromiseRejectedResult => item.status === "rejected")
@@ -537,6 +542,10 @@ export class DashboardReader {
       }
       Object.assign(next, this.resolveGatewayFlags())
       if (next.partialErrors.some((warning) => warning.startsWith("供应商状态"))) next.gatewayMine = false
+      if (scope === "overview" && next.heatmap.length === 0) {
+        const hm = this.cache.get(`heatmap:${day}`)
+        if (hm?.patch.heatmap) next.heatmap = hm.patch.heatmap
+      }
       next.iconMap = this.iconSnapshot
       next.detailsPending = pending
       next.fetchedAt = new Date(oldest).toISOString()
@@ -548,7 +557,7 @@ export class DashboardReader {
     }
 
     if (onPrimary && (scope === "overview" || scope === "quotas")) {
-      const primary = await Promise.allSettled(tasks.slice(0, scope === "overview" ? 3 : 1))
+      const primary = await Promise.allSettled(finalTasks.slice(0, scope === "overview" ? 3 : 1))
       if (!signal.aborted && primary.every((result) => result.status === "fulfilled" && !result.value.warning)) {
         onPrimary(assemble(primary, true))
       }
@@ -620,6 +629,15 @@ export function buildWidgetPayload(snapshot: DashboardSnapshot, settings: Magpie
     todayCostUsd: Number(usage.cost || 0),
     todaySavedUsd: Math.max(0, Number(snapshot.saved.alone || 0) - Number(snapshot.saved.cost || 0)),
     todayCacheRatio: computeCacheHitRatio(usage.input, usage.cache_read),
+    todayTotalTokens:
+      Number(usage.input || 0) +
+      Number(usage.output || 0) +
+      Number(usage.cache_read || 0) +
+      Number(usage.cache_write || 0) +
+      Number(usage.reasoning || 0),
+    todayCacheReadTokens: Number(usage.cache_read || 0),
+    todayInputTokens: Number(usage.input || 0),
+    todayOutputTokens: Number(usage.output || 0),
     todayAvgTtftMs: usage.timed && usage.timed > 0 && usage.ttft_ms ? usage.ttft_ms / usage.timed : 0,
     todaySeries: (usage.series || []).slice(-24).map((bucket) => ({
       label: bucket.label,

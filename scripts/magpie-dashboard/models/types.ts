@@ -607,6 +607,10 @@ export interface WidgetSnapshotPayload {
   todayCostUsd: number
   todaySavedUsd: number
   todayCacheRatio: number
+  todayTotalTokens?: number
+  todayCacheReadTokens?: number
+  todayInputTokens?: number
+  todayOutputTokens?: number
   todayAvgTtftMs: number
   todaySeries: Array<{ label: string; calls: number; cost: number }>
   cooldownCount: number

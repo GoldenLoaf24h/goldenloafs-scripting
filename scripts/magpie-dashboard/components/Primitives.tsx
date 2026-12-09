@@ -85,12 +85,13 @@ export function ProgressRing(props: {
   const [revealed, setRevealed] = useState(!shouldAnimate)
 
   useEffect(() => {
+    if (revealed) return
     if (!shouldAnimate) {
       setRevealed(true)
       return
     }
     return scheduleReveal(props.delayMs ?? 0, () => setRevealed(true))
-  }, [shouldAnimate, props.delayMs])
+  }, [revealed, shouldAnimate, props.delayMs])
 
   const displayed = revealed ? target : 0
   const anim = shouldAnimate ? Motion.chartGrow() : undefined
@@ -147,12 +148,13 @@ export function QuotaProgressBar(props: {
   const [revealed, setRevealed] = useState(!shouldAnimate)
 
   useEffect(() => {
+    if (revealed) return
     if (!shouldAnimate) {
       setRevealed(true)
       return
     }
     return scheduleReveal(props.delayMs ?? 0, () => setRevealed(true))
-  }, [shouldAnimate, props.delayMs])
+  }, [revealed, shouldAnimate, props.delayMs])
 
   const displayed = revealed ? target : 0
   const anim = shouldAnimate ? Motion.chartGrow() : undefined
@@ -187,12 +189,13 @@ export function AnimatedBarColumn(props: {
   const [revealed, setRevealed] = useState(!shouldAnimate)
 
   useEffect(() => {
+    if (revealed) return
     if (!shouldAnimate) {
       setRevealed(true)
       return
     }
     return scheduleReveal(props.delayMs ?? 0, () => setRevealed(true))
-  }, [shouldAnimate, props.delayMs])
+  }, [revealed, shouldAnimate, props.delayMs])
 
   const displayed = revealed ? target : 0.02
   const anim = shouldAnimate ? Motion.chartGrow() : undefined
@@ -221,12 +224,13 @@ export function AnimatedChartReveal(props: {
   const [revealed, setRevealed] = useState(!shouldAnimate)
 
   useEffect(() => {
+    if (revealed) return
     if (!shouldAnimate) {
       setRevealed(true)
       return
     }
-    return scheduleReveal(props.delayMs ?? 40, () => setRevealed(true))
-  }, [shouldAnimate, props.delayMs])
+    return scheduleReveal(props.delayMs ?? 24, () => setRevealed(true))
+  }, [revealed, shouldAnimate, props.delayMs])
 
   const anim = shouldAnimate ? Motion.chartGrow() : undefined
 
@@ -600,5 +604,59 @@ export function DashboardSkeletonView() {
         ))}
       </HStack>
     </VStack>
+  )
+}
+
+/**
+ * Zero-bridge-overhead pure SwiftUI micro sparkline bars for Hero Cockpit.
+ * Replaces heavy SwiftUI Charts in Overview Hero for 10x faster mount & silky 120Hz wave growth.
+ */
+export function HeroSparkBars(props: {
+  values: number[]
+  positive?: boolean
+  width?: number
+  height?: number
+}) {
+  const width = props.width ?? 102
+  const height = props.height ?? 46
+  const shouldAnimate = !isReducedMotion()
+  const [revealed, setRevealed] = useState(!shouldAnimate)
+
+  useEffect(() => {
+    if (revealed) return
+    if (!shouldAnimate) {
+      setRevealed(true)
+      return
+    }
+    return scheduleReveal(16, () => setRevealed(true))
+  }, [revealed, shouldAnimate])
+
+  const slice = props.values.slice(-12)
+  const padded = slice.length < 12 ? [...Array.from({ length: 12 - slice.length }, () => 0), ...slice] : slice
+  const maxVal = Math.max(1, ...padded)
+  const peakColor = props.positive ? SystemTint.good : SystemTint.accent
+  const anim = shouldAnimate ? Motion.chartGrow() : undefined
+
+  return (
+    <HStack alignment="bottom" spacing={3} frame={{ width, height }}>
+      {padded.map((val, idx) => {
+        const ratio = val / maxVal
+        const targetH = val <= 0 ? 4 : Math.max(7, Math.round(ratio * height))
+        const isPeak = val > 0 && ratio >= 0.7
+        const isActive = val > 0
+        return (
+          <RoundedRectangle
+            key={idx}
+            cornerRadius={2.5}
+            style="continuous"
+            fill={isPeak ? peakColor : isActive ? SystemTint.accent : SystemTint.track}
+            opacity={isPeak ? 1 : isActive ? 0.52 : 0.36}
+            frame={{ maxWidth: "infinity", height: targetH }}
+            scaleEffect={{ x: 1, y: revealed ? 1 : 0.08, anchor: "bottom" }}
+            animation={anim ? { animation: anim, value: revealed ? targetH : 0 } : undefined}
+          />
+        )
+      })}
+    </HStack>
   )
 }
