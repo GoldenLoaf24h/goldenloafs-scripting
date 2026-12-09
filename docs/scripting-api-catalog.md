@@ -1,0 +1,140 @@
+# Scripting iOS 官方 API 全量索引（v2026）
+
+> 提取自用户上传的 `Scripting Documentation.zip`（共 **135** 个顶层模块、**452** 篇中文文档）。
+> 供新对话快速确认 Scripting 原生能力边界，避免调用不存在的 API 或重复造轮子。
+
+- **`accented_widget_styling`**：`widgetAccentable`
+- **`accessibility`**：无障碍播报
+- **`airplay`**：AirPlay
+- **`alarm_live_activity`**：文件
+- **`alarm_manager`**：使用前提
+- **`app_events`**：场景生命周期
+- **`app_intents`**：一、类型定义
+- **`app_store`**：命名空间：`AppStore`
+- **`archive`**：概述
+- **`assistant`**（5 篇）：`conversation`, `quick_start`, `request_streaming`, `request_structured_data`, 一、Provider（AI 提供商）
+- **`assistant_tool`**（6 篇）：`cancellation`, `interactive_ui`, `quick_start`, `script_editor_provider`, `with_approval`, `without_approval`
+- **`audio_capture`**：功能
+- **`audio_engine`**（8 篇）：`audio_units`, `input`, `midi`, `multitrack`, `offline`, `pcm`, `spatial`, 音频引擎
+- **`audio_player`**：入门指南
+- **`audio_recorder`**：功能
+- **`av_asset`**：入门指南
+- **`av_asset_reader_writer`**：AVAssetExportSession
+- **`av_capture_session`**（8 篇）：`controls`, `formats`, `live_photo`, `preview_view`, `quick_start`, `responsive_capture`, `session_control`, `vs_video_recorder`
+- **`av_metadata_item`**：类定义
+- **`background_keeper`**：BackgroundKeeper
+- **`bluetooth`**（6 篇）：`background`, `central_manager`, `characteristic`, `peripheral`, `peripheral_manager`, `service`
+- **`bonjour`**：Bonjour 服务发现
+- **`calendar`**：类型定义
+- **`calendar_event`**：一、类型说明
+- **`camera_control`**（3 篇）：`capture_events`, `capture_handoff`, 相机控制
+- **`cloud-shared-data`**：谁来创建 store
+- **`contact`**：基本概念
+- **`control_widget`**：控件标签类型定义
+- **`crypto`**：模块概览
+- **`crypto_hkdf_chacha`**：HKDF 与 ChaCha20-Poly1305
+- **`custom_keyboard`**：脚本生命周期
+- **`data`**：CompressionAlgorithm（压缩算法枚举）
+- **`date_components`**：构造函数
+- **`date_formatter`**：枚举与类型定义
+- **`default_scripts`**：默认脚本
+- **`device`**（2 篇）：`python_api`, 内存
+- **`device_services`**：DeviceServices
+- **`document_interaction`**：API
+- **`document_picker`**：类型定义
+- **`download_manager`**：DownloadManager
+- **`encoding`**：可用编码列表
+- **`event_alarm`**：一、创建 Alarm
+- **`external_display`**：外屏展示
+- **`file_entity`**：概述
+- **`file_manager`**：基本属性
+- **`font_picker`**：概述
+- **`github`**：权限模型
+- **`haptics`**：播放 Pattern
+- **`headphone_motion_manager`**：属性
+- **`health`**（30 篇）：`health_activity_summary`, `health_category_sample`, `health_category_type`, `health_category_value`, `health_characteristic_type`, `health_correlation`, `health_heartbeat_series_sample`, `health_quantity_sample`, `health_quantity_type`, `health_statistics`, `health_statistics_collection`, `health_unit`, `health_workout`, `health_workout_activity_type`, `health_workout_event`, `permission_behavior`, `query_statistics`, `query_statistics_collection` 等共 30 项
+- **`home_screen_ui`**：文件
+- **`homekit`**（8 篇）：`accessory`, `action_set`, `characteristic`, `home`, `home_manager`, `room`, `service`, `zone`
+- **`http_server`**（5 篇）：`http_request`, `http_response`, `http_response_body`, `http_server`, `web_socket_session`
+- **`image_io`**：`ImageIO.readMetadata(source)`
+- **`image_renderer`**：概述
+- **`intent`**（5 篇）：`continue_in_foreground`, `intent_memory_storage`, `quick_start`, `request_confirmation`, `snippet_intent`
+- **`interactive_widget_and_liveactivity`**：1. AppIntent 简介
+- **`item_provider`**：核心概念
+- **`jwt`**：构造函数
+- **`keyboard`**：概述
+- **`keychain`**：一、Keychain 的脚本作用域隔离规则
+- **`language_model_session`**：可用性
+- **`live_activity`**：1. Live Activity 概念理解
+- **`live_photo`**：为什么随便一张图配一段视频不行
+- **`local_auth`**：概览
+- **`location`**：LocationAccuracy
+- **`mail`**：`MailUI.isAvailable: boolean`
+- **`mapkit`**（8 篇）：`annotation`, `directions`, `lookaround`, `map_reader`, `map_view`, `search`, `snapshotter`, `utils`
+- **`media_composer`**（3 篇）：`example`, `media_time`, `quick_start`
+- **`media_library`**：数据模型
+- **`media_player`**：入门指南
+- **`message_ui`**：可用性属性
+- **`natural_language`**（7 篇）：`contextual_embedding`, `embedding`, `gazetteer`, `language_recognition`, `tagger`, `tokenizer`, 快速开始
+- **`node_compat`**：Node API 兼容性与导入说明
+- **`node_tcp`**：TCP 客户端与服务端（`net` / `node:net`）
+- **`node_tls`**：证书 TLS 客户端（`tls` / `node:tls`）
+- **`notification`**：目录
+- **`oauth2`**：构造函数
+- **`pasteboard`**：命名空间：`Pasteboard`
+- **`path`**：概述
+- **`pdf`**：`PDFPage` 类
+- **`photos`**：CaptureInfo
+- **`protected_scripts`**（7 篇）：`activations`, `authentication`, `errors`, `licenses`, `packages`, `publisher_keys`, 受保护脚本与许可证 API
+- **`python`**：方法
+- **`qrcode`**：API
+- **`quick_look`**：**API 参考**
+- **`quick_start`**：目录
+- **`recurrence`**：重复类型和类
+- **`reminder`**：类：`Reminder`
+- **`remote_push`**：获取 API Key
+- **`remote_updates`**（4 篇）：`http`, `live_activities`, `widgets`, 远程更新小组件和 Live Activity
+- **`request`**（7 篇）：`fetch`, `form_data`, `headers`, `readable_stream`, `request`, `response`, 概览
+- **`rime`**：数据目录
+- **`safari`**：模块：`Safari`
+- **`safari_browser_scripts`**：脚本运行位置
+- **`safari_redirect_rules`**：工作方式
+- **`safari_search_shortcuts`**：工作方式
+- **`sample_buffer_rendering`**（3 篇）：`renderers`, `samples`, 样本缓冲区播放
+- **`screen_capture`**（7 篇）：`camera`, `clips`, `hdr`, `images`, `recording`, `samples`, 屏幕采集：会话与授权
+- **`script`**（4 篇）：`api`, `minimize_and_resume`, `permissions`, `python_api`
+- **`script_session`**：脚本服务与主会话通信
+- **`script_timers`**：定时器与调度
+- **`shared_audio_session`**：功能简介
+- **`shell`**：方法
+- **`socket_io`**：入门
+- **`speech`**：功能概述
+- **`speech_recognition`**：功能概览
+- **`spotlight`**：添加索引
+- **`sqlite`**（6 篇）：`connection`, `execute`, `overview`, `schema_introspection`, `schema_management`, `transaction`
+- **`ssh`**（5 篇）：`sftp_client`, `sftp_file`, `ssh_authentication_method`, `ssh_client`, `tty_stdin_writer`
+- **`storage`**（2 篇）：`python_api`, 支持的数据类型
+- **`system_music_player`**：数据模型
+- **`thread`**：`Thread.isMainThread: boolean`
+- **`translation`**：概览
+- **`translation_ui_provider`**：适用版本
+- **`types`**（5 篇）：`alignment`, `color`, `dynamic_shape_style`, `shape`, `shape_style`
+- **`ui_image`**：概述
+- **`url_session`**（3 篇）：`background_url_session`, `url_session_download_task`, `url_session_upload_task`
+- **`use_observable`**：1. Observable\<T\>
+- **`uuid`**：函数
+- **`video_editor`**：命名空间：`VideoEditor`
+- **`video_picture_in_picture`**：VideoPictureInPictureController
+- **`video_player`**：概述
+- **`video_recorder`**（2 篇）：`preview_view`, `quick_start`
+- **`view_modifiers`**（92 篇）：`accessibility`, `alignment_guide`, `animation`, `blur`, `border`, `button_style`, `chart_mark_props`, `charts_style`, `clip_shape`, `clipped`, `color_convert`, `color_effects`, `container_relative_frame`, `content_margins`, `content_shape`, `content_transition`, `context_menu`, `control_group_style` 等共 92 项
+- **`views`**（94 篇）：`accessory_widget_background`, `airplay_route_picker`, `animation_for_widget`, `arrangement_view`, `avplayer_view`, `button`, `canvas`, `charts/area`, `charts/area_stack`, `charts/axis_customization`, `charts/bar`, `charts/bar_1d`, `charts/bar_gantt`, `charts/bar_group`, `charts/bar_stack`, `charts/chart_legend`, `charts/chart_overlay`, `charts/chart_scroll_target_behavior` 等共 94 项
+- **`vision`**：类型
+- **`weather`**：类型定义
+- **`web_crypto`**：Curve25519 WebCrypto
+- **`web_scraper`**：类型定义
+- **`websocket`**：概述
+- **`webview`**：WebViewController 概述
+- **`webview_controller`**：类：`WebViewController`
+- **`widget`**：1. 快速开始
+- **`widget_api`**：类：`Widget`
