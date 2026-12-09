@@ -10,7 +10,7 @@
 
 在 iOS **Scripting** App →「导入远程脚本」中粘贴以下纯文本链接即可安装或更新：
 
-### Magpie Dashboard（当前版本 `v5.0.0`）
+### Magpie Dashboard（当前版本 `v6.0.0`）
 
 ```text
 https://raw.githubusercontent.com/GoldenLoaf24h/goldenloafs-scripting/main/dist/magpie-dashboard.scripting
@@ -25,7 +25,7 @@ https://raw.githubusercontent.com/GoldenLoaf24h/goldenloafs-scripting/main/dist/
 | [`AGENTS.md`](AGENTS.md) | 新对话 AI 接手协议、同步铁律、开发与发布规范 | **必读** |
 | [`memory/DEV_MEMORY.md`](memory/DEV_MEMORY.md) | 核心开发记忆：环境偏好、Scripting 坑点、UI/动效红线、发布规范 | **必读** |
 | [`memory/MAGPIE_ROUTING_CONTEXT.md`](memory/MAGPIE_ROUTING_CONTEXT.md) | Magpie `Auto` 路由组（13 成员 / 8 池 / 12 意图）业务上下文 | 涉及 Magpie 时必读 |
-| [`logs/DEV_LOG.md`](logs/DEV_LOG.md) | 滚动开发日志、根因分析、已修 Bug 与 v5.1+ Backlog | **必读** |
+| [`logs/DEV_LOG.md`](logs/DEV_LOG.md) | 滚动开发日志、根因分析、已修 Bug 与 v6.1+ Backlog | **必读** |
 | [`logs/CHANGELOG.md`](logs/CHANGELOG.md) | 各版本演进记录与提交索引 | 按需查阅 |
 | [`docs/scripting-api-catalog.md`](docs/scripting-api-catalog.md) | 官方 Scripting 135 个模块 / 452 篇中文文档全量索引 | 开发前查边界 |
 | [`docs/scripting-ui-motion-guide.md`](docs/scripting-ui-motion-guide.md) | UI、动画曲线、Hero-Zoom、Liquid Glass、图表与性能实战手册 | 写界面/动效必查 |
@@ -45,7 +45,7 @@ goldenloafs-scripting/
 ├── memory/                          # 持久化开发记忆（与 AI 长期记忆双向同步）
 ├── logs/                            # 版本变更日志与滚动研发日志
 ├── scripts/
-│   └── magpie-dashboard/            # Magpie Dashboard 源码（v5.0.0，29 个 TS/TSX + 63 个图标）
+│   └── magpie-dashboard/            # Magpie Dashboard 源码（v6.0.0，29 个 TS/TSX + 63 个图标）
 ├── dist/
 │   └── magpie-dashboard.scripting   # CI 自动构建产物（勿手动编辑）
 └── tools/
@@ -58,7 +58,7 @@ goldenloafs-scripting/
 
 | 脚本 | 路径 | 当前版本 | 说明 |
 | --- | --- | --- | --- |
-| **Magpie Dashboard** | `scripts/magpie-dashboard/` | `5.0.0` | Magpie 远程监控与管控看板：原生 4 标签驾驶舱、4 维算法效能评分、双向 Hero-Zoom 实时路由指挥舱、120Hz 丝滑合并优选池、零延迟 SWR 缓存与桌面小组件 |
+| **Magpie Dashboard** | `scripts/magpie-dashboard/` | `6.0.0` | Magpie 远程监控与管控看板：全链路双向 Hero-Zoom 门户、自定义额度排序雷达、同商 120Hz 折叠卡片与账号下钻、Token 构成光谱 / 日省钱柱图 / 28 天热力图、40ms 波次调度与 O(1) 零分配 SWR 缓存 |
 
 ---
 

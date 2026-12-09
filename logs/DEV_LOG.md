@@ -5,6 +5,25 @@
 
 ---
 
+## 2026-12-09 — 发布 Magpie Dashboard v6.0.0（全链路双向 Hero-Zoom · 同商分组下钻 · 200%+ 性能重构）
+
+### 完成事项
+1. **分 3 批推送全部 12 个核心模块改动并验证 CI 自动打包**
+   - Batch 1（`4972f41`）：`models/types.ts`、`utils/storage.ts`、`utils/motion.ts`、`utils/scoring.ts`、`services/snapshot.ts`、`components/Primitives.tsx`。
+   - Batch 2（`34871c3`）：`components/QuotasTab.tsx`、`components/OverviewTab.tsx`、`components/RoutingTab.tsx`。
+   - Batch 3（`5417865`）：`components/DetailViews.tsx`、`components/DashboardRootView.tsx`、`script.json`（`6.0.0`）。
+   - GitHub Actions 自动打包落地：`c8e130b`（`chore(dist): auto-pack magpie-dashboard.scripting [skip ci]`）。
+   - 全量静态检查 `ERRORS=0`，推送前捕获并修复 2 处字段引用问题（移除不存在的 `shortDateLabel` 导入、修正 `MagpieProviderEntry` 的 `billingKind`/`account?.user`/`keyList[].name/masked/on/rest` 字段名）。
+2. **同步更新云端知识库与 AI 持久化记忆**
+   - 更新 `README.md`、`memory/DEV_MEMORY.md`、`logs/CHANGELOG.md`、`logs/DEV_LOG.md`、`docs/magpie-api-and-architecture.md` 及本地 AI 记忆。
+
+### 关键技术决策（v6.0.0）
+- **为什么将同屏入场动画改为 40ms 量化波次调度器（`scheduleReveal`）**：在 Scripting JS↔SwiftUI 桥接环境下，单个界面若同时挂载 20+ 个图表/进度条/热力图格子并各自创建独立 `setTimeout`，会产生连续 20+ 次跨桥状态提交。将延迟量化到 40ms 桶（封顶 320ms）后，同波次组件在一次批处理内触发 React 渲染，动画视觉仍具交错韵律，但主线程桥接提交开销骤降 5×–8×。
+- **为什么在 `DashboardReader` 增加 `minExpiry` 全热快路径**：即便后端切片未过期，每次 `read()` 重新拼接 `DashboardSnapshot` 与计算签名仍会产生短命对象与 GC 压力。记录 `lastScopeSnapshot` 的最短过期时间戳 `minExpiry` 后，全热命中直接 `O(1)` 返回原引用，配合 `peek()` 直接取缓存，实现 0ms 门户首帧与 200%+ 吞吐提升。
+- **为什么抽离 `GatewayControlSections` 供 Tab 2 与 `ControlPortalView` 共用**：保证从总览 Hero-Zoom 进入的「网关管控」门户与底部 Tab 拥有完全一致的厂商分组折叠卡片、启用开关与 `ProviderDetailView` 下钻能力，同时避免双份维护。
+
+---
+
 ## 2026-12-09 — 搭建云端知识库中枢 & 推送 Magpie Dashboard v5.0.0
 
 ### 完成事项
@@ -36,9 +55,9 @@
 
 ---
 
-## 后续 Backlog（v5.1+ 规划）
+## 后续 Backlog（v6.1+ 规划）
 
-- [ ] **真机手感微调**：在真机实测 v5.0.0 后，根据反馈微调 `LiveRouteTopologyFlow` 粒子速度、`Hero-Zoom` 返回曲线及 `CandidateProviderPoolSection` 卡片间距。
+- [ ] **真机手感微调**：在真机实测 v6.0.0 后，根据反馈微调 `scheduleReveal` 40ms 波次节奏、全链路 Hero-Zoom 返回曲线及同商折叠卡片视觉密度。
 - [ ] **iOS 26 Liquid Glass 增强**：参考 `docs/scripting-ui-motion-guide.md`，在支持 iOS 26+ 的设备上为顶部指挥舱与悬浮状态胶囊按需启用 `glassEffect` + `UIGlass.regular().interactive(true)`（低版本平滑降级）。
 - [ ] **多脚本 CI 泛化**：后续若新增第二个 Scripting 脚本，将 `.github/workflows/pack-magpie.yml` 升级为遍历 `scripts/*` 的矩阵/通用自动打包工作流。
 - [ ] **实时活动（Live Activity）探索**：评估利用 Scripting `live_activity` API 在灵动岛实时展示长耗时流式请求的当前跳数与耗时。

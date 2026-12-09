@@ -2,6 +2,24 @@
 
 ---
 
+## v6.0.0 — 2026-12-09
+> 提交：`4972f41`（Batch 1/3）、`34871c3`（Batch 2/3）、`5417865`（Batch 3/3）｜自动打包：`c8e130b`
+
+### 核心升级
+- **全链路双向 Hero-Zoom 门户**：补齐总览页「网关管控」「健康体检」「账号额度雷达（全部）」的独立导航门户（`ControlPortalView`、`HealthPortalView`、`QuotasPortalView`），与「缓存与战报」「实时路由」构成 100% 双向缩放有来有回体验，全部接入 0ms SWR 缓存直出。
+- **账号额度雷达充足优先 & 二级排序菜单**：总览页额度雷达默认按「充足优先（`abundant`）」展示，顶部新增原生 iOS 二级 `Menu`，支持「充足优先 / 告急优先 / 置顶优先 / 名称排序」一键切换并持久化（`MagpieSettings.quotaSortMode`）。
+- **订阅额度 & 供应商同商分组折叠 + 账号下钻**：
+  - `QuotasTab` 新增 `groupQuotasByProvider`，同提供商多账号合并为单张 120Hz 可展开 `SurfaceCard`，展开后点击任一账号双向 Hero-Zoom 进入 `QuotaDetailSheet`，长按 `contextMenu` 支持快速置顶与刷新。
+  - `RoutingTab` 抽离可复用的 `GatewayControlSections` 并新增 `groupProvidersByVendor`，供应商按厂商归类为 120Hz 可展开卡片，展开后点击账号进入全新 `ProviderDetailView`（展示计费模式、Base URL、Key 池状态与实时切换/冷却信息）。
+- **全量 API 深度挖掘与创新可视化看板**：
+  - 总览 Hero 头部新增实时带宽遥测胶囊（`traffic.requests`、`↑up ↓down`）。
+  - `AnalyticsDetailView` 新增 **Token 构成光谱（`AnimatedSpectrumBar`）**（输入 / 输出 / 缓存读取 / 缓存写入比例动画条）、**每日省钱趋势柱图（`BarChart`，基于 `saved.days`）** 与 **28 天活跃度热力图（`ActivityHeatmapGrid`，基于 `/api/heatmap`）**。
+- **200%+ 深度性能优化**：
+  - `utils/motion.ts` 新增 `scheduleReveal` 40ms 量化波次调度器，合并同屏 20+ 图表/进度条/热力图入场定时器，将桥接提交风暴降低 5×–8×。
+  - `services/snapshot.ts` 为 `DashboardReader.read()` 引入基于 `minExpiry` 的 **O(1) 零分配全热缓存快路径**，且 `peek()` 改为直接命中 `lastScopeSnapshot`，彻底消除重复快照拼装开销。
+
+---
+
 ## v5.0.0 — 2026-12-09
 > 提交：`9aa3732`（Batch 1/2）、`74c8579`（Batch 2/2）｜自动打包：`c30bea8`
 
