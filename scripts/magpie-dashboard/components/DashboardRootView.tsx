@@ -25,14 +25,18 @@ import type {
   DashboardSnapshot,
   MagpieGroupEntry,
   MagpieMcpServer,
+  MagpieProviderEntry,
   MagpieSettings,
+  MagpieStateOption,
+  NormalizedAgentControl,
+  NormalizedCooldownItem,
   NormalizedQuotaCard,
   NormalizedTraceItem,
+  QuotaSortMode,
   RootTabIndex,
   RoutingSegmentId,
 } from "../models/types"
 import { MagpieApiError, MagpieRemoteClient } from "../services/magpie_client"
-import { sortQuotaCards } from "../services/normalizers"
 import { DashboardReader, refreshQuotasBatch, type DashboardScope } from "../services/snapshot"
 import { buildDemoSnapshot } from "../utils/demo"
 import { hapticError, hapticSelection, hapticSuccess, Motion, runWithSpring, setReducedMotion } from "../utils/motion"
@@ -49,8 +53,12 @@ import { adaptiveProminentButtonStyle, spendHeroGradient, supportsZoomTransition
 import {
   AnalyticsDetailView,
   CandidatePoolDetailView,
+  ControlPortalView,
+  HealthPortalView,
   LiveRoutingPortalView,
   McpServerDetailView,
+  ProviderDetailView,
+  QuotasPortalView,
   RoutingGroupDetailView,
   TraceDetailView,
   TraceStreamDetailView,
@@ -73,7 +81,11 @@ type DetailRoute =
   | { kind: "quota"; key: string; source: string }
   | { kind: "analytics"; source: string }
   | { kind: "liveRouting"; source: string }
+  | { kind: "quotasPortal"; source: string }
+  | { kind: "controlPortal"; source: string }
+  | { kind: "healthPortal"; source: string }
   | { kind: "group"; group: MagpieGroupEntry; source: string }
+  | { kind: "provider"; provider: MagpieProviderEntry; source: string }
   | { kind: "mcp"; server: MagpieMcpServer; source: string }
   | { kind: "trace"; trace: NormalizedTraceItem; source: string }
   | { kind: "pool"; trace: NormalizedTraceItem; source: string }
@@ -122,13 +134,19 @@ export function DashboardRootView({
 
   const scope: DashboardScope = detailNeedsTrace
     ? "trace"
-    : activeTab === 0
-      ? "overview"
-      : activeTab === 1
-        ? "quotas"
-        : activeTab === 2
-          ? routingSegment
-          : "health"
+    : detail?.kind === "quotasPortal"
+      ? "quotas"
+      : detail?.kind === "controlPortal" || detail?.kind === "provider" || detail?.kind === "group"
+        ? "control"
+        : detail?.kind === "healthPortal" || detail?.kind === "mcp"
+          ? "health"
+          : activeTab === 0
+            ? "overview"
+            : activeTab === 1
+              ? "quotas"
+              : activeTab === 2
+                ? routingSegment
+                : "health"
 
   const query = scope === "overview" || scope === "health" ? `${scope}:${settings.period}` : scope
   const reader = useMemo(() => (connection ? new DashboardReader(connection) : null), [connection])
@@ -150,21 +168,42 @@ export function DashboardRootView({
       : undefined
   const data = demo ?? current?.data ?? peeked ?? lastOverview
 
-  // Live trace snapshot specifically for Hero-Zoom LiveRoutingPortalView even when opened from Overview
+  const withPins = (snap?: DashboardSnapshot): DashboardSnapshot | undefined => {
+    if (!snap || !snap.quotas.length || settings.pinnedQuotaKeys.length === 0) return snap
+    const pins = new Set(settings.pinnedQuotaKeys)
+    return {
+      ...snap,
+      quotas: snap.quotas.map((quota) => ({ ...quota, pinned: pins.has(quota.key) })),
+    }
+  }
+
+  const snapshot = useMemo(() => withPins(data), [data, settings.pinnedQuotaKeys])
+
+  // Instant 0ms SWR snapshots for all bidirectional Hero-Zoom portals opened from Overview
   const traceSnapshot = useMemo(() => {
     if (demo) return demo
     const cached = readings["trace"]?.reader === reader ? readings["trace"]?.data : undefined
-    return cached ?? (reader ? reader.peek("trace", settings) : undefined) ?? data
+    return cached ?? (reader ? reader.peek("trace", settings) : undefined) ?? snapshot
+  }, [demo, readings, reader, settings, snapshot])
+
+  const quotasSnapshot = useMemo(() => {
+    if (demo) return demo
+    const cached = readings["quotas"]?.reader === reader ? readings["quotas"]?.data : undefined
+    return withPins(cached ?? (reader ? reader.peek("quotas", settings) : undefined) ?? data)
   }, [demo, readings, reader, settings, data])
 
-  const snapshot = useMemo(() => {
-    if (!data?.quotas.length) return data
-    const pins = new Set(settings.pinnedQuotaKeys)
-    return {
-      ...data,
-      quotas: sortQuotaCards(data.quotas.map((quota) => ({ ...quota, pinned: pins.has(quota.key) }))),
-    }
-  }, [data, settings.pinnedQuotaKeys])
+  const controlSnapshot = useMemo(() => {
+    if (demo) return demo
+    const cached = readings["control"]?.reader === reader ? readings["control"]?.data : undefined
+    return cached ?? (reader ? reader.peek("control", settings) : undefined) ?? snapshot
+  }, [demo, readings, reader, settings, snapshot])
+
+  const healthSnapshot = useMemo(() => {
+    if (demo) return demo
+    const hKey = `health:${settings.period}`
+    const cached = readings[hKey]?.reader === reader ? readings[hKey]?.data : undefined
+    return cached ?? (reader ? reader.peek("health", settings) : undefined) ?? snapshot
+  }, [demo, readings, reader, settings, snapshot])
 
   // Side effects cleanly isolated in useEffect (never in render body)
   useEffect(() => {
@@ -262,7 +301,6 @@ export function DashboardRootView({
           if (flight?.controller !== controller) return
           flight = undefined
           if (canRead() && (scope === "trace" || settings.autoPollSeconds > 0)) {
-            // Adaptive cadence: 2.0s during active streaming, 3.5s when idle (cuts overhead >50%)
             const delayMs =
               scope === "trace"
                 ? hasActiveInFlightTrace
@@ -330,6 +368,10 @@ export function DashboardRootView({
     }
   }
 
+  function changeQuotaSort(quotaSortMode: QuotaSortMode) {
+    updateSettings({ ...latest.current.settings, quotaSortMode })
+  }
+
   function changeConnection(config: typeof connection) {
     action.current?.abort()
     latest.current.connection = config
@@ -382,7 +424,8 @@ export function DashboardRootView({
   }
 
   async function toggleGateway(pause: boolean) {
-    if (!snapshot?.gatewayMine || snapshot.isDemo || busy || current?.error) return
+    const targetSnap = controlSnapshot ?? snapshot
+    if (!targetSnap?.gatewayMine || targetSnap.isDemo || busy || current?.error) return
     const origin = latest.current.connection
     const confirmed = await Dialog.confirm({
       title: pause ? "暂停网关转发？" : "恢复网关转发？",
@@ -395,6 +438,49 @@ export function DashboardRootView({
       await client.setGatewayPaused(pause)
       return { ok: true, text: pause ? "已暂停网关转发" : "已恢复网关转发" }
     })
+  }
+
+  function liftCooldown(item: NormalizedCooldownItem) {
+    void request(`unrest:${item.key}`, async (client) => {
+      await client.unrestCooldown(item.key)
+      return { ok: true, text: "已解除该通道冷却" }
+    })
+  }
+
+  function switchAgentModel(agent: NormalizedAgentControl, option: MagpieStateOption) {
+    return request(`agent:${agent.id}`, async (client) => {
+      if (agent.wired) await client.setAgentField(agent.id, agent.primaryFieldKey, option.value)
+      else await client.stageAgentField(agent.id, agent.primaryFieldKey, option.value)
+      return { ok: true, text: agent.wired ? "模型配置已更新" : "已暂存模型配置" }
+    })
+  }
+
+  function rescanAgents() {
+    void request("rescan-agents", async (client) => {
+      await client.rescanAgents()
+      return { ok: true, text: "已重新扫描 Agent" }
+    })
+  }
+
+  function testProvider(id: string, model?: string) {
+    void request(
+      `test:${id}`,
+      async (client) => {
+        const outcome = (await client.testProvider(id, model)) as { ok?: boolean; success?: boolean } | null
+        const ok = outcome?.ok === true || outcome?.success === true
+        const message = ok
+          ? "连通正常"
+          : outcome?.ok === false || outcome?.success === false
+            ? "测活失败"
+            : "已提交测活请求"
+        return {
+          ok: outcome?.ok !== false && outcome?.success !== false,
+          text: message,
+          after: () => setTestResults((prev) => ({ ...prev, [id]: { ok, message } })),
+        }
+      },
+      false
+    )
   }
 
   function pinQuota(key: string) {
@@ -417,8 +503,12 @@ export function DashboardRootView({
   const zoomTransition = (source: string) =>
     zoom ? ({ type: "zoom", namespace: zoom, sourceID: source } as const) : undefined
 
+  const activeBusy = busy ?? (current?.error ? "stale" : null)
+
   const selectedQuota =
-    detail?.kind === "quota" ? snapshot?.quotas.find((q) => q.key === detail.key) : undefined
+    detail?.kind === "quota"
+      ? (quotasSnapshot ?? snapshot)?.quotas.find((q) => q.key === detail.key)
+      : undefined
 
   const detailDestination = {
     isPresented: detail !== null,
@@ -432,7 +522,7 @@ export function DashboardRootView({
           embedded={true}
           navigationTransition={zoomTransition(detail.source)}
           quota={selectedQuota}
-          history={snapshot?.quotaHistory ?? []}
+          history={(quotasSnapshot ?? snapshot)?.quotaHistory ?? []}
           settings={settings}
           refreshing={busy === `quota:${selectedQuota.key}`}
           readOnly={Boolean(busy) || Boolean(demo) || Boolean(current?.error)}
@@ -453,10 +543,52 @@ export function DashboardRootView({
           onOpenTraceDetail={(t) => setDetail({ kind: "trace", trace: t, source: `portal-trace:${t.id}` })}
           onOpenTraceStream={() => setDetail({ kind: "stream", source: "portal-stream" })}
         />
-      ) : detail?.kind === "group" && snapshot ? (
+      ) : detail?.kind === "quotasPortal" && quotasSnapshot ? (
+        <QuotasPortalView
+          snapshot={quotasSnapshot}
+          settings={settings}
+          busyAction={activeBusy}
+          navigationTransition={zoomTransition(detail.source)}
+          onChangeSortMode={changeQuotaSort}
+          onOpenQuota={(quota, source) => setDetail({ kind: "quota", key: quota.key, source })}
+          onTogglePin={pinQuota}
+          onRefreshSingleQuota={(quota) => void refreshQuotas([quota], `quota:${quota.key}`)}
+          onRefreshAllQuotas={() => void refreshQuotas(quotasSnapshot.quotas.slice(0, 8), "refresh-all-quotas")}
+        />
+      ) : detail?.kind === "controlPortal" && controlSnapshot ? (
+        <ControlPortalView
+          snapshot={controlSnapshot}
+          settings={settings}
+          busyAction={activeBusy}
+          providerTestStatus={testResults}
+          navigationTransition={zoomTransition(detail.source)}
+          onOpenGroupDetail={(group, source) => setDetail({ kind: "group", group, source })}
+          onOpenProviderDetail={(provider, source) => setDetail({ kind: "provider", provider, source })}
+          onToggleGatewayPause={toggleGateway}
+          onLiftCooldown={liftCooldown}
+          onSwitchAgentModel={switchAgentModel}
+          onRescanAgents={rescanAgents}
+          onTestProvider={testProvider}
+        />
+      ) : detail?.kind === "healthPortal" && healthSnapshot ? (
+        <HealthPortalView
+          snapshot={healthSnapshot}
+          navigationTransition={zoomTransition(detail.source)}
+          onOpenMcpDetail={(server, source) => setDetail({ kind: "mcp", server, source })}
+        />
+      ) : detail?.kind === "provider" && controlSnapshot ? (
+        <ProviderDetailView
+          provider={controlSnapshot.providers.find((p) => p.id === detail.provider.id) ?? detail.provider}
+          snapshot={controlSnapshot}
+          busyAction={activeBusy}
+          testResult={testResults[detail.provider.id]}
+          navigationTransition={zoomTransition(detail.source)}
+          onTestProvider={testProvider}
+        />
+      ) : detail?.kind === "group" && (controlSnapshot ?? snapshot) ? (
         <RoutingGroupDetailView
           group={detail.group}
-          iconMap={snapshot.iconMap}
+          iconMap={(controlSnapshot ?? snapshot)!.iconMap}
           navigationTransition={zoomTransition(detail.source)}
         />
       ) : detail?.kind === "mcp" ? (
@@ -573,22 +705,13 @@ export function DashboardRootView({
           settings={settings}
           zoomNamespace={zoom}
           onChangePeriod={(period) => updateSettings({ ...latest.current.settings, period })}
-          onOpenQuotas={() => {
-            hapticSelection()
-            setActiveTab(1)
-          }}
+          onChangeQuotaSort={changeQuotaSort}
+          onOpenQuotasPortal={(source) => setDetail({ kind: "quotasPortal", source })}
           onOpenQuotaDetail={(quota, source) => setDetail({ kind: "quota", key: quota.key, source })}
           onOpenAnalyticsDetail={(source) => setDetail({ kind: "analytics", source })}
           onOpenLiveRoutingPortal={(source) => setDetail({ kind: "liveRouting", source })}
-          onOpenRouting={(seg) => {
-            hapticSelection()
-            setRoutingSegment(seg)
-            setActiveTab(2)
-          }}
-          onOpenHealth={() => {
-            hapticSelection()
-            setActiveTab(3)
-          }}
+          onOpenControlPortal={(source) => setDetail({ kind: "controlPortal", source })}
+          onOpenHealthPortal={(source) => setDetail({ kind: "healthPortal", source })}
         />
       )
     }
@@ -598,7 +721,8 @@ export function DashboardRootView({
           snapshot={snapshot}
           settings={settings}
           namespace={zoom}
-          busyAction={busy ?? (current?.error ? "stale" : null)}
+          busyAction={activeBusy}
+          onChangeSortMode={changeQuotaSort}
           onOpenQuota={(quota, source) => setDetail({ kind: "quota", key: quota.key, source })}
           onTogglePin={pinQuota}
           onRefreshSingleQuota={(quota) => void refreshQuotas([quota], `quota:${quota.key}`)}
@@ -613,53 +737,19 @@ export function DashboardRootView({
           settings={settings}
           segment={routingSegment}
           zoomNamespace={zoom}
-          busyAction={busy ?? (current?.error ? "stale" : null)}
+          busyAction={activeBusy}
           providerTestStatus={testResults}
           onChangeSegment={setRoutingSegment}
           onOpenGroupDetail={(group, source) => setDetail({ kind: "group", group, source })}
+          onOpenProviderDetail={(provider, source) => setDetail({ kind: "provider", provider, source })}
           onOpenTraceDetail={(trace, source) => setDetail({ kind: "trace", trace, source })}
           onOpenCandidatePool={(trace, source) => setDetail({ kind: "pool", trace, source })}
           onOpenTraceStream={(source) => setDetail({ kind: "stream", source })}
           onToggleGatewayPause={toggleGateway}
-          onLiftCooldown={(item) =>
-            void request(`unrest:${item.key}`, async (client) => {
-              await client.unrestCooldown(item.key)
-              return { ok: true, text: "已解除该通道冷却" }
-            })
-          }
-          onSwitchAgentModel={(agent, option) =>
-            request(`agent:${agent.id}`, async (client) => {
-              if (agent.wired) await client.setAgentField(agent.id, agent.primaryFieldKey, option.value)
-              else await client.stageAgentField(agent.id, agent.primaryFieldKey, option.value)
-              return { ok: true, text: agent.wired ? "模型配置已更新" : "已暂存模型配置" }
-            })
-          }
-          onRescanAgents={() =>
-            void request("rescan-agents", async (client) => {
-              await client.rescanAgents()
-              return { ok: true, text: "已重新扫描 Agent" }
-            })
-          }
-          onTestProvider={(id, model) =>
-            void request(
-              `test:${id}`,
-              async (client) => {
-                const outcome = (await client.testProvider(id, model)) as { ok?: boolean; success?: boolean } | null
-                const ok = outcome?.ok === true || outcome?.success === true
-                const message = ok
-                  ? "连通正常"
-                  : outcome?.ok === false || outcome?.success === false
-                    ? "测活失败"
-                    : "已提交测活请求"
-                return {
-                  ok: outcome?.ok !== false && outcome?.success !== false,
-                  text: message,
-                  after: () => setTestResults((prev) => ({ ...prev, [id]: { ok, message } })),
-                }
-              },
-              false
-            )
-          }
+          onLiftCooldown={liftCooldown}
+          onSwitchAgentModel={switchAgentModel}
+          onRescanAgents={rescanAgents}
+          onTestProvider={testProvider}
         />
       )
     }

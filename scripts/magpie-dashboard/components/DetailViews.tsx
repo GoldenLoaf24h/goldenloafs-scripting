@@ -20,9 +20,13 @@ import type {
   DashboardSnapshot,
   MagpieGroupEntry,
   MagpieMcpServer,
+  MagpieProviderEntry,
   MagpieSettings,
+  NormalizedQuotaCard,
   NormalizedTraceItem,
+  QuotaSortMode,
 } from "../models/types"
+import { providerFirstModel } from "../services/magpie_client"
 import {
   formatBytes,
   formatClockHHMMSS,
@@ -37,10 +41,30 @@ import {
   shortModelName,
 } from "../utils/format"
 import { hapticLight, hapticSelection, Motion, runWithSpring } from "../utils/motion"
-import { computeGatewayIntelligence } from "../utils/scoring"
-import { heroAccentGradient, Radius, spendHeroGradient, SystemTint, Type } from "../utils/theme"
 import {
+  computeGatewayIntelligence,
+  computeHeatmapSummary,
+  computeTokenSpectrum,
+} from "../utils/scoring"
+import {
+  adaptiveProminentButtonStyle,
+  heroAccentGradient,
+  Radius,
+  spendHeroGradient,
+  SystemTint,
+  Type,
+} from "../utils/theme"
+import { HealthTab } from "./HealthTab"
+import {
+  CandidateProviderPoolSection,
+  LiveRouteStage,
+  mergeCandidateLadder,
+} from "./LiveRouteStage"
+import {
+  ActivityHeatmapGrid,
   AnimatedChartReveal,
+  AnimatedSpectrumBar,
+  ChartDates,
   ProgressRing,
   QuietEmptyState,
   QuotaProgressBar,
@@ -49,15 +73,12 @@ import {
   StatusPill,
 } from "./Primitives"
 import { ProviderIcon } from "./ProviderIcon"
-import {
-  CandidateProviderPoolSection,
-  LiveRouteStage,
-  mergeCandidateLadder,
-} from "./LiveRouteStage"
+import { QuotasTab } from "./QuotasTab"
+import { GatewayControlSections, type GatewayControlProps } from "./RoutingTab"
 import { Hairline, HeroGlassCard, insetListRowProps, SurfaceCard } from "./Surface"
 
 /**
- * 二级页面 1：模型消费、路由省钱与 4 维算法效能深度战报
+ * 二级页面 1：模型消费、路由省钱、Token 光谱、28 天活跃热力矩阵与 4 维算法效能深度战报
  */
 export function AnalyticsDetailView(props: {
   snapshot: DashboardSnapshot
@@ -69,6 +90,17 @@ export function AnalyticsDetailView(props: {
   const savedUsd = Math.max(0, (saved.alone || 0) - (saved.cost || 0))
   const savedPct = saved.alone > 0 && savedUsd > 0 ? Math.round((savedUsd / saved.alone) * 100) : 0
   const intel = useMemo(() => computeGatewayIntelligence(snapshot), [snapshot])
+  const tokenSpectrum = useMemo(() => computeTokenSpectrum(usage), [usage])
+  const heatmapSummary = useMemo(() => computeHeatmapSummary(snapshot.heatmap ?? []), [snapshot.heatmap])
+
+  const savedDayMarks = useMemo(() => {
+    const days = (saved.days ?? []).slice(-14)
+    return days.map((d) => ({
+      label: d.day.length >= 10 ? d.day.slice(5) : d.day,
+      value: Math.max(0, (d.alone || 0) - (d.cost || 0)),
+    }))
+  }, [saved.days])
+  const hasSavedTrend = savedDayMarks.length >= 2 && savedDayMarks.some((d) => d.value > 0)
 
   const models = useMemo(
     () =>
@@ -120,7 +152,7 @@ export function AnalyticsDetailView(props: {
                 lineWidth={5.5}
                 color={intel.gradeColor}
                 glow={true}
-                delayMs={50}
+                delayMs={40}
               >
                 <VStack alignment="center" spacing={0}>
                   <Text font={16} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} foregroundStyle="label">
@@ -135,6 +167,17 @@ export function AnalyticsDetailView(props: {
           </HeroGlassCard>
         </VStack>
       </Section>
+
+      {/* Token 构成光谱条（全量利用 usage.cache_read / input / reasoning / output） */}
+      {tokenSpectrum.length > 0 ? (
+        <Section header={<Text>Token 构成光谱</Text>}>
+          <VStack {...insetListRowProps()}>
+            <SurfaceCard padding={13}>
+              <AnimatedSpectrumBar segments={tokenSpectrum} height={10} />
+            </SurfaceCard>
+          </VStack>
+        </Section>
+      ) : null}
 
       {/* 4 维算法效能分解 */}
       <Section
@@ -165,12 +208,46 @@ export function AnalyticsDetailView(props: {
                     {`${dim.score}`}
                   </Text>
                 </HStack>
-                <QuotaProgressBar fraction={dim.score / 100} tint={dim.color} height={5} delayMs={idx * 55} />
+                <QuotaProgressBar fraction={dim.score / 100} tint={dim.color} height={5} delayMs={idx * 40} />
               </VStack>
             ))}
           </SurfaceCard>
         </VStack>
       </Section>
+
+      {/* 每日路由省钱趋势（来自 /api/saved.days） */}
+      {hasSavedTrend ? (
+        <Section header={<Text>每日省钱趋势</Text>}>
+          <VStack {...insetListRowProps()}>
+            <SurfaceCard padding={13} spacing={8}>
+              <AnimatedChartReveal delayMs={80}>
+                <Chart frame={{ height: 118 }} chartLegend="hidden" chartXAxis="hidden">
+                  <BarChart
+                    marks={savedDayMarks.map((d) => ({
+                      label: d.label,
+                      value: d.value,
+                      cornerRadius: 4,
+                      foregroundStyle: SystemTint.good,
+                    }))}
+                  />
+                </Chart>
+              </AnimatedChartReveal>
+              <ChartDates labels={savedDayMarks.map((d) => d.label)} />
+            </SurfaceCard>
+          </VStack>
+        </Section>
+      ) : null}
+
+      {/* 28 天活跃热力矩阵（来自 /api/heatmap） */}
+      {heatmapSummary.weeks.length > 0 ? (
+        <Section header={<Text>28 天活跃热力矩阵</Text>}>
+          <VStack {...insetListRowProps()}>
+            <SurfaceCard padding={13}>
+              <ActivityHeatmapGrid summary={heatmapSummary} />
+            </SurfaceCard>
+          </VStack>
+        </Section>
+      ) : null}
 
       <Section header={<Text>Token 与吞吐明细</Text>}>
         <HStack spacing={8} {...insetListRowProps()}>
@@ -231,7 +308,7 @@ export function AnalyticsDetailView(props: {
                     {formatMoney(m.cost || 0, settings.currency, fxRate)}
                   </Text>
                 </HStack>
-                <QuotaProgressBar fraction={share} tint={SystemTint.accent} delayMs={Math.min(280, idx * 28)} />
+                <QuotaProgressBar fraction={share} tint={SystemTint.accent} delayMs={Math.min(160, idx * 40)} />
               </VStack>
             )
           })
@@ -414,6 +491,283 @@ export function LiveRoutingPortalView(props: {
 }
 
 /**
+ * 二级页面 2B：总览双向 Hero-Zoom 订阅额度全景页
+ */
+export function QuotasPortalView(props: {
+  snapshot: DashboardSnapshot
+  settings: MagpieSettings
+  busyAction: string | null
+  navigationTransition?: CommonViewProps["navigationTransition"]
+  onChangeSortMode: (mode: QuotaSortMode) => void
+  onOpenQuota: (quota: NormalizedQuotaCard, source: string) => void
+  onTogglePin: (quotaKey: string) => void
+  onRefreshSingleQuota: (quota: NormalizedQuotaCard) => void
+  onRefreshAllQuotas: () => void
+}) {
+  return (
+    <List
+      listStyle="insetGroup"
+      listRowSpacing={10}
+      navigationTitle="订阅额度"
+      navigationBarTitleDisplayMode="inline"
+      navigationTransition={props.navigationTransition}
+    >
+      <QuotasTab
+        snapshot={props.snapshot}
+        settings={props.settings}
+        busyAction={props.busyAction}
+        onChangeSortMode={props.onChangeSortMode}
+        onOpenQuota={props.onOpenQuota}
+        onTogglePin={props.onTogglePin}
+        onRefreshSingleQuota={props.onRefreshSingleQuota}
+        onRefreshAllQuotas={props.onRefreshAllQuotas}
+      />
+    </List>
+  )
+}
+
+/**
+ * 二级页面 2C：总览双向 Hero-Zoom 网关与提供商管控页
+ */
+export function ControlPortalView(
+  props: GatewayControlProps & {
+    navigationTransition?: CommonViewProps["navigationTransition"]
+  }
+) {
+  return (
+    <List
+      listStyle="insetGroup"
+      listRowSpacing={10}
+      navigationTitle="网关与提供商管控"
+      navigationBarTitleDisplayMode="inline"
+      navigationTransition={props.navigationTransition}
+    >
+      <GatewayControlSections
+        snapshot={props.snapshot}
+        settings={props.settings}
+        busyAction={props.busyAction}
+        providerTestStatus={props.providerTestStatus}
+        onOpenGroupDetail={props.onOpenGroupDetail}
+        onOpenProviderDetail={props.onOpenProviderDetail}
+        onToggleGatewayPause={props.onToggleGatewayPause}
+        onLiftCooldown={props.onLiftCooldown}
+        onSwitchAgentModel={props.onSwitchAgentModel}
+        onRescanAgents={props.onRescanAgents}
+        onTestProvider={props.onTestProvider}
+      />
+    </List>
+  )
+}
+
+/**
+ * 二级页面 2D：总览双向 Hero-Zoom 健康体检页
+ */
+export function HealthPortalView(props: {
+  snapshot: DashboardSnapshot
+  navigationTransition?: CommonViewProps["navigationTransition"]
+  onOpenMcpDetail: (server: MagpieMcpServer, source: string) => void
+}) {
+  return (
+    <List
+      listStyle="insetGroup"
+      listRowSpacing={10}
+      navigationTitle="健康体检"
+      navigationBarTitleDisplayMode="inline"
+      navigationTransition={props.navigationTransition}
+    >
+      <HealthTab snapshot={props.snapshot} onOpenMcpDetail={props.onOpenMcpDetail} />
+    </List>
+  )
+}
+
+/**
+ * 二级/三级页面 2E：单个供应商账号详细数据与实时测活页
+ */
+export function ProviderDetailView(props: {
+  provider: MagpieProviderEntry
+  snapshot: DashboardSnapshot
+  busyAction: string | null
+  testResult?: { ok: boolean; message: string }
+  navigationTransition?: CommonViewProps["navigationTransition"]
+  onTestProvider: (providerId: string, model?: string) => void
+}) {
+  const { provider, snapshot, testResult } = props
+  const testing = props.busyAction === `test:${provider.id}`
+  const models = provider.models ?? []
+  const keyList = provider.keyList ?? []
+  const accountRests = provider.accountRests ? Object.entries(provider.accountRests).filter(([, v]) => v && v.length > 0) : []
+
+  const heroHex = provider.off
+    ? "#8E8E93"
+    : testResult
+      ? testResult.ok
+        ? "#34C759"
+        : "#FF3B30"
+      : provider.ready === false
+        ? "#FF9500"
+        : "#5856D6"
+
+  const statusLabel = provider.off
+    ? "已停用"
+    : testResult
+      ? testResult.message
+      : provider.ready === false
+        ? "待配置"
+        : "就绪"
+  const statusColor = provider.off
+    ? "secondaryLabel"
+    : testResult
+      ? testResult.ok
+        ? SystemTint.good
+        : SystemTint.danger
+      : provider.ready === false
+        ? SystemTint.warn
+        : SystemTint.good
+
+  return (
+    <List
+      listStyle="insetGroup"
+      navigationTitle={provider.name || provider.id}
+      navigationBarTitleDisplayMode="inline"
+      navigationTransition={props.navigationTransition}
+    >
+      <Section>
+        <VStack {...insetListRowProps()}>
+          <HeroGlassCard fill={heroAccentGradient(heroHex)} spacing={12}>
+            <HStack alignment="center" spacing={12} frame={{ maxWidth: "infinity" }}>
+              <ProviderIcon
+                id={provider.id}
+                icon={provider.icon || snapshot.iconMap[provider.id]}
+                name={provider.name || provider.id}
+                size={42}
+              />
+              <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                <Text font={Type.title} fontWeight="bold" lineLimit={1}>
+                  {provider.name || provider.id}
+                </Text>
+                <Text font={Type.micro} foregroundStyle="secondaryLabel" lineLimit={1}>
+                  {[provider.preset, provider.billingKind || provider.billing, `${models.length} 个已启用模型`].filter(Boolean).join(" · ")}
+                </Text>
+              </VStack>
+              <StatusPill label={statusLabel} color={statusColor} />
+            </HStack>
+
+            <Button
+              buttonStyle={adaptiveProminentButtonStyle()}
+              tint={SystemTint.accent}
+              disabled={Boolean(props.busyAction) || snapshot.isDemo || provider.off === true}
+              frame={{ maxWidth: "infinity" }}
+              action={() => {
+                hapticLight()
+                props.onTestProvider(provider.id, providerFirstModel(provider))
+              }}
+            >
+              <HStack spacing={6} alignment="center" frame={{ maxWidth: "infinity" }}>
+                <Image systemName="bolt.horizontal.circle.fill" font={14} />
+                <Text font={Type.subhead} fontWeight="semibold">
+                  {testing ? "正在测活连通性..." : "立即测活连通性"}
+                </Text>
+              </HStack>
+            </Button>
+          </HeroGlassCard>
+        </VStack>
+      </Section>
+
+      <Section header={<Text>通道概况</Text>}>
+        <HStack>
+          <Text font={Type.subhead} foregroundStyle="secondaryLabel">通道标识</Text>
+          <Spacer />
+          <Text font={Type.caption} foregroundStyle="secondaryLabel" lineLimit={1}>{provider.id}</Text>
+        </HStack>
+        {provider.preset ? (
+          <HStack>
+            <Text font={Type.subhead} foregroundStyle="secondaryLabel">所属提供商</Text>
+            <Spacer />
+            <Text font={Type.subhead} fontWeight="medium">{provider.preset}</Text>
+          </HStack>
+        ) : null}
+        {(provider.billingKind || provider.billing) ? (
+          <HStack>
+            <Text font={Type.subhead} foregroundStyle="secondaryLabel">认证与计费类型</Text>
+            <Spacer />
+            <Text font={Type.subhead} fontWeight="medium">{provider.billingKind || provider.billing}</Text>
+          </HStack>
+        ) : null}
+        {provider.account?.user ? (
+          <HStack>
+            <Text font={Type.subhead} foregroundStyle="secondaryLabel">绑定账号</Text>
+            <Spacer />
+            <Text font={Type.subhead} foregroundStyle="secondaryLabel" lineLimit={1}>{provider.account.user}</Text>
+          </HStack>
+        ) : null}
+      </Section>
+
+      {keyList.length > 0 ? (
+        <Section header={<Text>{`密钥池 (${keyList.length})`}</Text>}>
+          {keyList.map((k, idx) => (
+            <HStack key={`${k.name || "key"}:${idx}`} alignment="center" spacing={8}>
+              <StatusDot color={k.rest ? SystemTint.warn : k.on === false ? "secondaryLabel" : SystemTint.good} size={7} />
+              <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                <Text font={Type.subhead} fontWeight="medium" lineLimit={1}>
+                  {k.name || `Key #${idx + 1}`}
+                </Text>
+                {k.masked ? (
+                  <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+                    {k.masked}
+                  </Text>
+                ) : null}
+              </VStack>
+              <StatusPill label={k.rest ? "冷却中" : k.on === false ? "停用" : "正常"} color={k.rest ? SystemTint.warn : k.on === false ? "secondaryLabel" : SystemTint.good} />
+            </HStack>
+          ))}
+        </Section>
+      ) : null}
+
+      {accountRests.length > 0 ? (
+        <Section header={<Text>{`账号冷却记录 (${accountRests.length})`}</Text>}>
+          {accountRests.map(([acct, entries]) => (
+            <VStack key={acct} alignment="leading" spacing={3} padding={{ vertical: 2 }}>
+              <Text font={Type.subhead} fontWeight="semibold" lineLimit={1}>
+                {acct}
+              </Text>
+              <Text font={Type.micro} foregroundStyle={SystemTint.warn} lineLimit={2}>
+                {entries.map((e) => `${e.model ? shortModelName(e.model) : "全模型"} (${e.reason || "限流"})`).join(" · ")}
+              </Text>
+            </VStack>
+          ))}
+        </Section>
+      ) : null}
+
+      <Section header={<Text>{`已启用模型 (${models.length})`}</Text>}>
+        {models.length > 0 ? (
+          models.map((m, idx) => {
+            const id = typeof m === "string" ? m : m.id || ""
+            const label = typeof m === "string" ? shortModelName(m) : m.name || shortModelName(m.id || "")
+            return (
+              <HStack key={`${id}:${idx}`} alignment="center" spacing={8}>
+                <StatusDot color={SystemTint.accent} size={6} />
+                <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                  <Text font={Type.subhead} fontWeight="medium" lineLimit={1}>
+                    {label}
+                  </Text>
+                  {id && id !== label ? (
+                    <Text font={Type.micro} foregroundStyle="secondaryLabel" lineLimit={1}>
+                      {id}
+                    </Text>
+                  ) : null}
+                </VStack>
+              </HStack>
+            )
+          })
+        ) : (
+          <QuietEmptyState systemImage="cube" title="暂无模型列表" message="该通道当前未上报已启用模型清单。" />
+        )}
+      </Section>
+    </List>
+  )
+}
+
+/**
  * 二级页面 3：智能路由组成员与顺位详情
  */
 export function RoutingGroupDetailView(props: {
@@ -559,7 +913,7 @@ export function McpServerDetailView(props: {
                     {`${formatCount(tool.calls)} 次${tool.failed > 0 ? ` · ${tool.failed} 错` : ""}`}
                   </Text>
                 </HStack>
-                <QuotaProgressBar fraction={rate} tint={rate >= 0.95 ? SystemTint.good : SystemTint.warn} delayMs={idx * 30} />
+                <QuotaProgressBar fraction={rate} tint={rate >= 0.95 ? SystemTint.good : SystemTint.warn} delayMs={Math.min(160, idx * 40)} />
                 {tool.last_error ? (
                   <Text font={Type.micro} foregroundStyle={SystemTint.danger} lineLimit={2}>
                     {`最近错误：${tool.last_error}`}
@@ -712,7 +1066,7 @@ export function TraceDetailView(props: {
                     {active ? "流式中…" : `${attempt.status || "—"} · ${formatLatency(attempt.ms ?? 0)}`}
                   </Text>
                 </HStack>
-                <QuotaProgressBar fraction={frac} tint={tone} delayMs={idx * 45} />
+                <QuotaProgressBar fraction={frac} tint={tone} delayMs={idx * 40} />
                 {attempt.error ? (
                   <Text font={Type.micro} foregroundStyle={SystemTint.danger} lineLimit={2}>
                     {attempt.error}

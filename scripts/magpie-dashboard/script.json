@@ -10,8 +10,8 @@
   "permissions": null,
   "color": "rgba(88, 86, 214, 1)",
   "name": "Magpie Dashboard",
-  "version": "5.0.0",
-  "description": "Magpie 远程监控与管控看板：原生多标签架构、算法效能评分、双向缩放动效、120Hz 丝滑优选池与零延迟 SWR 缓存",
+  "version": "6.0.0",
+  "description": "Magpie 远程监控与管控看板：全入口双向 Hero-Zoom 动效、提供商归类可展开卡片、自定义额度排序、Token 光谱与 28 天热力矩阵、波次调度 200%+ 性能优化",
   "runInApp": true,
   "localizedNames": {
     "en": "Magpie Dashboard",
@@ -23,8 +23,8 @@
   "remoteResource": null,
   "entry": "index.tsx",
   "localizedDescriptions": {
-    "zh": "Magpie 远程监控与管控看板：原生多标签架构、算法效能评分、双向缩放动效、120Hz 丝滑优选池与零延迟 SWR 缓存",
-    "zh-Hant": "Magpie 遠端監控與管控看板：原生多標籤架構、算法效能評分、雙向縮放動效、120Hz 絲滑優選池與零延遲 SWR 快取",
-    "en": "Native iOS Magpie telemetry, algorithmic efficiency scoring, bidirectional Hero-Zoom transitions, 120Hz provider pool, and zero-latency SWR cache"
+    "zh": "Magpie 远程监控与管控看板：全入口双向 Hero-Zoom 动效、提供商归类可展开卡片、自定义额度排序、Token 光谱与 28 天热力矩阵、波次调度 200%+ 性能优化",
+    "zh-Hant": "Magpie 遠端監控與管控看板：全入口雙向 Hero-Zoom 動效、提供商歸類可展開卡片、自訂額度排序、Token 光譜與 28 天熱力矩陣、波次調度 200%+ 效能最佳化",
+    "en": "Native iOS Magpie telemetry with full bidirectional Hero-Zoom portals, vendor-grouped expandable cards, custom quota sorting, Token Spectrum & 28-day heatmap, and batched wave performance optimization"
   }
 }
