@@ -48,10 +48,10 @@
 - **O(1) 零分配全热缓存快路径 & 合并定时器**：`lastScopeSnapshot` 维护 `minExpiry` 直接返回原引用；`LiveRouteTopologyFlow` 单时钟 3 相位脉冲，**空闲时彻底停表（零唤醒）**；结构签名无变化时返回同一对象引用（`===`）。
 - **副作用隔离**：`setReducedMotion`、`setIconRemoteConnection` 必须放在 `useEffect` 内，禁止写在组件渲染体中。
 
-### 2.6 主页与桌面/锁屏小组件核心指标规范（v6.2.0）
-- **核心三指标必备**：主页 Hero 仪表舱与三端桌面小组件（Small/Medium/Large）及锁屏矩形小组件（`AccessoryRectangularWidget`）必须清晰呈现 **今日费用 + 今日消耗 Token + 缓存率**。
+### 2.6 主页与桌面/锁屏小组件核心指标规范（v6.2.1 Token 首位偏好）
+- **核心三指标与首位层级**：用户明确要求 **消耗 Token 置首位主视觉**，费用与缓存率置于次级玻璃遥测条——主页 Hero 仪表舱、三端桌面小组件（Small/Medium/Large）及锁屏矩形小组件（`AccessoryRectangularWidget`）必须统一遵循「**首位：消耗 Token（配入/出拆解胶囊）→ 玻璃遥测条：今日费用（配已省/均费）+ 缓存率**」。
 - `WidgetSnapshotPayload` 新增可选字段 `todayTotalTokens?`、`todayCacheReadTokens?`、`todayInputTokens?`、`todayOutputTokens?`（保持可选以向后兼容旧缓存）。
-- `SmallWidget` 禁止顶栏下方无约束 `<Spacer />` 留白；采用「顶栏状态 + 今日费用与省钱胶囊 + `SmartMiniPulseBars` + 底部 Token/缓存率玻璃条」紧凑四段布局。
+- `SmallWidget` 禁止顶栏下方无约束 `<Spacer />` 留白；采用「顶栏状态 + 今日消耗 Token 与入/出胶囊 + `SmartMiniPulseBars` + 底部费用/缓存率玻璃条」紧凑四段布局。
 
 ### 2.7 深浅色适配、视觉层次与数据字段核对
 - 严禁在暗黑模式下硬编码亮色背景卡片，所有表面统一使用系统语义色与 `Surface.tsx` 封装组件。

@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-12-09 — 发布 Magpie Dashboard v6.2.1（主页与小组件全面对调费用与 Token 位置，消耗 Token 置首位）
+
+### 需求与适配细节
+- **用户明确布局偏好**：将原本主视觉位置的「费用」与次级遥测条的「消耗 Token」位置对调，**Token 展示放首位**，主页看板与全部小组件尺寸保持一致。
+- **精细化适配**：
+  1. `OverviewTab.tsx`：Hero 主视觉标题改为 `${friendlyPeriodLabel}消耗 Token`、大字展示 `totalTokensText`、下方附带 `入 X · 出 Y` 胶囊（`bolt.fill`）；三联玻璃遥测底座第一列改为 `${friendlyPeriodLabel}费用`（随 `CNY`/`USD` 动态切换 `yensign.circle.fill` / `dollarsign.circle.fill`），副文在有省钱时以绿色突出显示 `已省 ¥X·Y%`，否则显示单次均费。
+  2. `widgets/WidgetViews.tsx`：`SmallWidget`、`MediumWidget`、`LargeWidget` 主数字区全部升级为「今日消耗 Token」+ `入 X · 出 Y` 胶囊（无收发字段的旧缓存优雅回退省钱胶囊）；底部玻璃条/三联带首列切换为「今日费用」，右侧/次列保持自适应健康色「缓存率」；`SmallWidget` 额度聚焦模式右下角与锁屏 `AccessoryRectangularWidget` 顶部右侧均同步优先展示 Token。
+- **验证与发布**：静态括号平衡校验通过，单次提交 `5ab4d30` 推送至 `main`，14 秒内验证 GitHub Actions 自动打包 `a4edd9a` 落地，同步云端知识库与 AI 长期记忆。
+
+---
+
 ## 2026-12-09 — 发布 Magpie Dashboard v6.2.0（主页与小组件 Token/缓存率/费用升级 · 全量性能审查与隐蔽 Bug 清零）
 
 ### 全仓性能与隐藏 Bug 审计发现
@@ -112,7 +123,7 @@
 
 ## 后续 Backlog（v6.3+ 规划）
 
-- [ ] **真机手感微调**：在真机实测 v6.2.0 的主页三联玻璃遥测底座、三端小组件 Token/缓存率密度、0ms 磁盘 SWR 秒开与 16ms 动效手感。
+- [ ] **真机手感微调**：在真机实测 v6.2.1 的 Token 首位视觉层次、三端小组件密度、0ms 磁盘 SWR 秒开与 16ms 动效手感。
 - [ ] **清理 v5 历史残留未使用组件**：清理 `Badges.tsx`、`GlassSurface.tsx`、`InsightsTab.tsx`、`SegmentedControl.tsx`、`States.tsx` 等 v5 遗留未引用文件，进一步缩小 `.scripting` 包体积。
 - [ ] **iOS 26 Liquid Glass 增强**：参考 `docs/scripting-ui-motion-guide.md`，在支持 iOS 26+ 的设备上为顶部指挥舱与悬浮状态胶囊按需启用 `glassEffect` + `UIGlass.regular().interactive(true)`。
 - [ ] **多脚本 CI 泛化**：后续若新增第二个 Scripting 脚本，将 `.github/workflows/pack-magpie.yml` 升级为遍历 `scripts/*` 的矩阵/通用自动打包工作流。

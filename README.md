@@ -10,7 +10,7 @@
 
 在 iOS **Scripting** App →「导入远程脚本」中粘贴以下纯文本链接即可安装或更新：
 
-### Magpie Dashboard（当前版本 `v6.2.0`）
+### Magpie Dashboard（当前版本 `v6.2.1`）
 
 ```text
 https://raw.githubusercontent.com/GoldenLoaf24h/goldenloafs-scripting/main/dist/magpie-dashboard.scripting
@@ -45,7 +45,7 @@ goldenloafs-scripting/
 ├── memory/                          # 持久化开发记忆（与 AI 长期记忆双向同步）
 ├── logs/                            # 版本变更日志与滚动研发日志
 ├── scripts/
-│   └── magpie-dashboard/            # Magpie Dashboard 源码（v6.2.0，29 个 TS/TSX + 63 个图标）
+│   └── magpie-dashboard/            # Magpie Dashboard 源码（v6.2.1，29 个 TS/TSX + 63 个图标）
 ├── dist/
 │   └── magpie-dashboard.scripting   # CI 自动构建产物（勿手动编辑）
 └── tools/
@@ -58,7 +58,7 @@ goldenloafs-scripting/
 
 | 脚本 | 路径 | 当前版本 | 说明 |
 | --- | --- | --- | --- |
-| **Magpie Dashboard** | `scripts/magpie-dashboard/` | `6.2.0` | Magpie 远程监控与管控看板：主页与三端/锁屏小组件全面升级「今日费用 · 消耗 Token · 缓存率」玻璃遥测布局；新增 0ms 磁盘 SWR 冷启动秒开、修复后台预热依赖循环、纯 SwiftUI `HeroSparkBars` 移除首页重型图表桥接、16ms ProMotion 波次调度与极速弹性动效 |
+| **Magpie Dashboard** | `scripts/magpie-dashboard/` | `6.2.1` | Magpie 远程监控与管控看板：主页 Hero 与三端/锁屏小组件采用「消耗 Token 首位 + 费用/缓存率玻璃遥测条」视觉层次；内置 0ms 磁盘 SWR 冷启动秒开、纯 SwiftUI `HeroSparkBars`、16ms ProMotion 波次调度与单层根 Push + 原生 Sheet 零死锁导航 |
 
 ---
 
