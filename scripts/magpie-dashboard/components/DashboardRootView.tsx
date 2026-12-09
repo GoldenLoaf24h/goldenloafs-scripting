@@ -46,7 +46,15 @@ import {
   saveSettings,
 } from "../utils/storage"
 import { adaptiveProminentButtonStyle, spendHeroGradient, supportsZoomTransition, SystemTint, Type } from "../utils/theme"
-import { AnalyticsDetailView, CandidatePoolDetailView, McpServerDetailView, RoutingGroupDetailView, TraceDetailView, TraceStreamDetailView } from "./DetailViews"
+import {
+  AnalyticsDetailView,
+  CandidatePoolDetailView,
+  LiveRoutingPortalView,
+  McpServerDetailView,
+  RoutingGroupDetailView,
+  TraceDetailView,
+  TraceStreamDetailView,
+} from "./DetailViews"
 import { HealthTab } from "./HealthTab"
 import { OverviewTab } from "./OverviewTab"
 import { InlineBanner } from "./Primitives"
@@ -64,6 +72,7 @@ type SavedReading = { reader: DashboardReader; data?: DashboardSnapshot; error?:
 type DetailRoute =
   | { kind: "quota"; key: string; source: string }
   | { kind: "analytics"; source: string }
+  | { kind: "liveRouting"; source: string }
   | { kind: "group"; group: MagpieGroupEntry; source: string }
   | { kind: "mcp"; server: MagpieMcpServer; source: string }
   | { kind: "trace"; trace: NormalizedTraceItem; source: string }
@@ -105,8 +114,15 @@ export function DashboardRootView({
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const alive = useRef(true)
 
-  const scope: DashboardScope =
-    activeTab === 0
+  const detailNeedsTrace =
+    detail?.kind === "liveRouting" ||
+    detail?.kind === "trace" ||
+    detail?.kind === "pool" ||
+    detail?.kind === "stream"
+
+  const scope: DashboardScope = detailNeedsTrace
+    ? "trace"
+    : activeTab === 0
       ? "overview"
       : activeTab === 1
         ? "quotas"
@@ -122,13 +138,24 @@ export function DashboardRootView({
   )
 
   const current = !demo && readings[query]?.reader === reader ? readings[query] : undefined
+  const peeked = useMemo(
+    () => (!demo && !current?.data && reader ? reader.peek(scope, settings) : undefined),
+    [demo, current?.data, reader, scope, settings]
+  )
   const lastOverview =
-    scope === "overview" && !current?.error && !current?.data
+    scope === "overview" && !current?.error && !current?.data && !peeked
       ? Object.entries(readings).find(
           ([key, reading]) => key.startsWith("overview:") && reading.reader === reader && reading.data
         )?.[1].data
       : undefined
-  const data = demo ?? current?.data ?? lastOverview
+  const data = demo ?? current?.data ?? peeked ?? lastOverview
+
+  // Live trace snapshot specifically for Hero-Zoom LiveRoutingPortalView even when opened from Overview
+  const traceSnapshot = useMemo(() => {
+    if (demo) return demo
+    const cached = readings["trace"]?.reader === reader ? readings["trace"]?.data : undefined
+    return cached ?? (reader ? reader.peek("trace", settings) : undefined) ?? data
+  }, [demo, readings, reader, settings, data])
 
   const snapshot = useMemo(() => {
     if (!data?.quotas.length) return data
@@ -139,8 +166,14 @@ export function DashboardRootView({
     }
   }, [data, settings.pinnedQuotaKeys])
 
-  setReducedMotion(settings.reduceMotion)
-  setIconRemoteConnection(settings.demoMode ? null : connection)
+  // Side effects cleanly isolated in useEffect (never in render body)
+  useEffect(() => {
+    setReducedMotion(settings.reduceMotion)
+  }, [settings.reduceMotion])
+
+  useEffect(() => {
+    setIconRemoteConnection(settings.demoMode ? null : connection)
+  }, [settings.demoMode, connection])
 
   useEffect(() => {
     alive.current = true
@@ -150,6 +183,29 @@ export function DashboardRootView({
       clearTimeout(noticeTimer.current)
     }
   }, [])
+
+  // Background silent warm-prefetch of trace once Overview settles so Hero-Zoom opens at 0ms
+  useEffect(() => {
+    if (!reader || settings.demoMode || scope !== "overview" || !current?.data) return
+    if (readings["trace"]?.reader === reader && readings["trace"]?.data) return
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      void reader
+        .read("trace", latest.current.settings, controller.signal, false)
+        .then((next) => {
+          if (controller.signal.aborted || !alive.current) return
+          setReadings((prev) => {
+            if (prev["trace"]?.reader === reader && prev["trace"]?.data === next) return prev
+            return { ...prev, trace: { reader, data: next } }
+          })
+        })
+        .catch(() => {})
+    }, 420)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [reader, settings.demoMode, scope, current?.data, readings])
 
   useEffect(() => {
     let live = true
@@ -168,14 +224,21 @@ export function DashboardRootView({
       stop()
       const controller = new AbortController()
       const valid = () => canRead() && !controller.signal.aborted
+      let hasActiveInFlightTrace = false
+
       const publish = (next: DashboardSnapshot, primary = false) => {
         if (!valid()) return
+        if (scope === "trace") {
+          hasActiveInFlightTrace = next.traces.some((t) => !t.done)
+        }
         setReadings((previous) => {
           const prior = previous[query]
+          if (prior?.reader === reader && prior.data === next) return previous
           if (primary && prior?.reader === reader && prior.data) return previous
           return { ...previous, [query]: { reader, data: next } }
         })
       }
+
       const promise = reader
         .read(scope, latest.current.settings, controller.signal, force, (next) => publish(next, true))
         .then((next) => publish(next))
@@ -199,7 +262,13 @@ export function DashboardRootView({
           if (flight?.controller !== controller) return
           flight = undefined
           if (canRead() && (scope === "trace" || settings.autoPollSeconds > 0)) {
-            const delayMs = scope === "trace" ? 2000 : settings.autoPollSeconds * 1000
+            // Adaptive cadence: 2.0s during active streaming, 3.5s when idle (cuts overhead >50%)
+            const delayMs =
+              scope === "trace"
+                ? hasActiveInFlightTrace
+                  ? 2000
+                  : 3500
+                : settings.autoPollSeconds * 1000
             timer = setTimeout(() => void run(), delayMs)
           }
         })
@@ -376,6 +445,14 @@ export function DashboardRootView({
           settings={settings}
           navigationTransition={zoomTransition(detail.source)}
         />
+      ) : detail?.kind === "liveRouting" && traceSnapshot ? (
+        <LiveRoutingPortalView
+          snapshot={traceSnapshot}
+          settings={settings}
+          navigationTransition={zoomTransition(detail.source)}
+          onOpenTraceDetail={(t) => setDetail({ kind: "trace", trace: t, source: `portal-trace:${t.id}` })}
+          onOpenTraceStream={() => setDetail({ kind: "stream", source: "portal-stream" })}
+        />
       ) : detail?.kind === "group" && snapshot ? (
         <RoutingGroupDetailView
           group={detail.group}
@@ -387,22 +464,22 @@ export function DashboardRootView({
           server={detail.server}
           navigationTransition={zoomTransition(detail.source)}
         />
-      ) : detail?.kind === "trace" && snapshot ? (
+      ) : detail?.kind === "trace" && traceSnapshot ? (
         <TraceDetailView
-          trace={snapshot.traces.find((t) => t.id === detail.trace.id) ?? detail.trace}
-          snapshot={snapshot}
+          trace={traceSnapshot.traces.find((t) => t.id === detail.trace.id) ?? detail.trace}
+          snapshot={traceSnapshot}
           settings={settings}
           navigationTransition={zoomTransition(detail.source)}
         />
-      ) : detail?.kind === "pool" && snapshot ? (
+      ) : detail?.kind === "pool" && traceSnapshot ? (
         <CandidatePoolDetailView
-          trace={snapshot.traces.find((t) => t.id === detail.trace.id) ?? detail.trace}
-          snapshot={snapshot}
+          trace={traceSnapshot.traces.find((t) => t.id === detail.trace.id) ?? detail.trace}
+          snapshot={traceSnapshot}
           navigationTransition={zoomTransition(detail.source)}
         />
-      ) : detail?.kind === "stream" && snapshot ? (
+      ) : detail?.kind === "stream" && traceSnapshot ? (
         <TraceStreamDetailView
-          snapshot={snapshot}
+          snapshot={traceSnapshot}
           settings={settings}
           navigationTransition={zoomTransition(detail.source)}
           onSelectTrace={(t) => setDetail({ kind: "trace", trace: t, source: `stream-item:${t.id}` })}
@@ -502,6 +579,7 @@ export function DashboardRootView({
           }}
           onOpenQuotaDetail={(quota, source) => setDetail({ kind: "quota", key: quota.key, source })}
           onOpenAnalyticsDetail={(source) => setDetail({ kind: "analytics", source })}
+          onOpenLiveRoutingPortal={(source) => setDetail({ kind: "liveRouting", source })}
           onOpenRouting={(seg) => {
             hapticSelection()
             setRoutingSegment(seg)

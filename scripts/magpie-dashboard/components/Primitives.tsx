@@ -4,18 +4,19 @@ import {
   Circle,
   HStack,
   Image,
-  ProgressView,
   RoundedRectangle,
   Spacer,
   Text,
   VStack,
   ZStack,
+  useEffect,
+  useState,
   type Color,
   type DynamicShapeStyle,
   type VirtualNode,
 } from "scripting"
 import { spacedChartLabels } from "../utils/format"
-import { Motion } from "../utils/motion"
+import { isReducedMotion, Motion } from "../utils/motion"
 import { quotaHealthToneLabel, Radius, remainingQuotaColor, SystemTint, Type } from "../utils/theme"
 
 export function StatusDot(props: { color: DynamicShapeStyle; size?: number }) {
@@ -62,6 +63,9 @@ export function QuotaHealthPill(props: { remainingPercent: number; isExhausted: 
   return <StatusPill label={label} color={color} icon={icon} />
 }
 
+/**
+ * Animated circular progress ring with silky 0 -> target sweep on initial mount.
+ */
 export function ProgressRing(props: {
   fraction: number
   size?: number
@@ -69,18 +73,38 @@ export function ProgressRing(props: {
   color: DynamicShapeStyle
   trackColor?: DynamicShapeStyle
   animated?: boolean
+  delayMs?: number
+  glow?: boolean
   children?: VirtualNode
 }) {
   const size = props.size ?? 54
   const lineWidth = props.lineWidth ?? 5
-  const fraction = Math.min(1, Math.max(0, Number.isFinite(props.fraction) ? props.fraction : 0))
-  const anim = props.animated === false ? undefined : Motion.fluidProgress()
+  const target = Math.min(1, Math.max(0, Number.isFinite(props.fraction) ? props.fraction : 0))
+  const shouldAnimate = props.animated !== false && !isReducedMotion()
+  const [revealed, setRevealed] = useState(!shouldAnimate)
+
+  useEffect(() => {
+    if (!shouldAnimate) {
+      setRevealed(true)
+      return
+    }
+    const id = setTimeout(() => setRevealed(true), 36 + (props.delayMs ?? 0))
+    return () => clearTimeout(id)
+  }, [shouldAnimate, props.delayMs])
+
+  const displayed = revealed ? target : 0
+  const anim = shouldAnimate ? Motion.chartGrow() : undefined
+
   return (
-    <ZStack
-      alignment="center"
-      frame={{ width: size, height: size }}
-      animation={anim ? { animation: anim, value: fraction } : undefined}
-    >
+    <ZStack alignment="center" frame={{ width: size, height: size }}>
+      {props.glow && displayed > 0.02 ? (
+        <Circle
+          fill={props.color}
+          opacity={0.10}
+          scaleEffect={revealed ? 1.08 : 0.72}
+          animation={anim ? { animation: anim, value: revealed } : undefined}
+        />
+      ) : null}
       <Circle
         stroke={{
           shapeStyle: props.trackColor ?? SystemTint.track,
@@ -88,40 +112,137 @@ export function ProgressRing(props: {
         }}
         frame={{ width: size, height: size }}
       />
-      {fraction > 0.002 ? (
-        <Circle
-          trim={{ from: 0, to: fraction }}
-          stroke={{
-            shapeStyle: props.color,
-            strokeStyle: { lineWidth, lineCap: "round" },
-          }}
-          rotationEffect={-90}
-          frame={{ width: size, height: size }}
-        />
-      ) : null}
+      <Circle
+        trim={{ from: 0, to: Math.max(0.001, displayed) }}
+        stroke={{
+          shapeStyle: props.color,
+          strokeStyle: { lineWidth, lineCap: "round" },
+        }}
+        opacity={displayed > 0.002 ? 1 : 0}
+        rotationEffect={-90}
+        frame={{ width: size, height: size }}
+        animation={anim ? { animation: anim, value: displayed } : undefined}
+      />
       {props.children}
     </ZStack>
   )
 }
 
+/**
+ * GPU-composited capsule progress bar that smoothly grows from 0 -> target on mount
+ * with spring physics and optional stagger delay.
+ */
 export function QuotaProgressBar(props: {
   fraction: number
   remainingPercent?: number | null
   isExhausted?: boolean
   tint?: Color
+  height?: number
   animated?: boolean
+  delayMs?: number
 }) {
-  const safe = Number.isFinite(props.fraction) ? Math.min(1, Math.max(0, props.fraction)) : 0
-  const tint = props.tint ?? remainingQuotaColor(props.remainingPercent ?? safe * 100, props.isExhausted)
-  const anim = props.animated === false ? undefined : Motion.fluidProgress()
+  const target = Number.isFinite(props.fraction) ? Math.min(1, Math.max(0, props.fraction)) : 0
+  const tint = props.tint ?? remainingQuotaColor(props.remainingPercent ?? target * 100, props.isExhausted)
+  const height = props.height ?? 5.5
+  const shouldAnimate = props.animated !== false && !isReducedMotion()
+  const [revealed, setRevealed] = useState(!shouldAnimate)
+
+  useEffect(() => {
+    if (!shouldAnimate) {
+      setRevealed(true)
+      return
+    }
+    const id = setTimeout(() => setRevealed(true), 32 + (props.delayMs ?? 0))
+    return () => clearTimeout(id)
+  }, [shouldAnimate, props.delayMs])
+
+  const displayed = revealed ? target : 0
+  const anim = shouldAnimate ? Motion.chartGrow() : undefined
+
   return (
-    <ProgressView
-      value={safe}
-      total={1}
-      progressViewStyle="linear"
-      tint={tint}
-      animation={anim ? { animation: anim, value: safe } : undefined}
+    <ZStack alignment="leading" frame={{ maxWidth: "infinity", height }}>
+      <Capsule fill={SystemTint.track} frame={{ maxWidth: "infinity", height }} />
+      <Capsule
+        fill={tint}
+        frame={{ maxWidth: "infinity", height }}
+        scaleEffect={{ x: Math.max(0.001, displayed), y: 1, anchor: "leading" }}
+        opacity={displayed > 0.002 ? 1 : 0}
+        animation={anim ? { animation: anim, value: displayed } : undefined}
+      />
+    </ZStack>
+  )
+}
+
+/**
+ * Staggered zero-to-target vertical bar column for radar / bar histograms.
+ */
+export function AnimatedBarColumn(props: {
+  fraction: number
+  color: Color
+  width?: number
+  height: number
+  cornerRadius?: number
+  delayMs?: number
+}) {
+  const target = Math.min(1, Math.max(0.05, Number.isFinite(props.fraction) ? props.fraction : 0.05))
+  const shouldAnimate = !isReducedMotion()
+  const [revealed, setRevealed] = useState(!shouldAnimate)
+
+  useEffect(() => {
+    if (!shouldAnimate) {
+      setRevealed(true)
+      return
+    }
+    const id = setTimeout(() => setRevealed(true), 40 + (props.delayMs ?? 0))
+    return () => clearTimeout(id)
+  }, [shouldAnimate, props.delayMs])
+
+  const displayed = revealed ? target : 0.02
+  const anim = shouldAnimate ? Motion.chartGrow() : undefined
+
+  return (
+    <RoundedRectangle
+      cornerRadius={props.cornerRadius ?? 6}
+      style="continuous"
+      fill={props.color}
+      frame={{ width: props.width ?? 24, height: props.height }}
+      scaleEffect={{ x: 1, y: displayed, anchor: "bottom" }}
+      opacity={revealed ? 1 : 0.25}
+      animation={anim ? { animation: anim, value: displayed } : undefined}
     />
+  )
+}
+
+/**
+ * Zero-to-target baseline spring reveal wrapper for native Chart components.
+ */
+export function AnimatedChartReveal(props: {
+  children?: VirtualNode
+  delayMs?: number
+}) {
+  const shouldAnimate = !isReducedMotion()
+  const [revealed, setRevealed] = useState(!shouldAnimate)
+
+  useEffect(() => {
+    if (!shouldAnimate) {
+      setRevealed(true)
+      return
+    }
+    const id = setTimeout(() => setRevealed(true), 48 + (props.delayMs ?? 0))
+    return () => clearTimeout(id)
+  }, [shouldAnimate, props.delayMs])
+
+  const anim = shouldAnimate ? Motion.chartGrow() : undefined
+
+  return (
+    <VStack
+      spacing={0}
+      scaleEffect={{ x: 1, y: revealed ? 1 : 0.08, anchor: "bottom" }}
+      opacity={revealed ? 1 : 0.01}
+      animation={anim ? { animation: anim, value: revealed } : undefined}
+    >
+      {props.children}
+    </VStack>
   )
 }
 

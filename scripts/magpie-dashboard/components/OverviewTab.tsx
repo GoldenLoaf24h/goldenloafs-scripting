@@ -9,7 +9,6 @@ import {
   LazyVGrid,
   LineChart,
   Picker,
-  RoundedRectangle,
   ScrollView,
   Section,
   Spacer,
@@ -36,6 +35,7 @@ import {
   friendlyPeriodLabel,
 } from "../utils/format"
 import { hapticLight, hapticSelection, Motion, runWithSpring } from "../utils/motion"
+import { computeGatewayIntelligence } from "../utils/scoring"
 import {
   QUOTA_SCALE,
   remainingQuotaColor,
@@ -43,7 +43,14 @@ import {
   SystemTint,
   Type,
 } from "../utils/theme"
-import { InlineBanner, ProgressRing, StatusDot, StatusPill } from "./Primitives"
+import {
+  AnimatedBarColumn,
+  AnimatedChartReveal,
+  InlineBanner,
+  ProgressRing,
+  StatusDot,
+  StatusPill,
+} from "./Primitives"
 import { ProviderIcon } from "./ProviderIcon"
 import { HeroGlassCard, insetListRowProps, SurfaceCard } from "./Surface"
 
@@ -58,14 +65,15 @@ export function OverviewTab(props: {
   onOpenQuotas: () => void
   onOpenQuotaDetail: (quota: NormalizedQuotaCard, source: string) => void
   onOpenAnalyticsDetail: (source: string) => void
+  onOpenLiveRoutingPortal: (source: string) => void
   onOpenRouting: (segment: RoutingSegmentId) => void
   onOpenHealth: () => void
 }) {
   const { snapshot, settings, zoomNamespace } = props
   const { usage, saved, fetchedAt, fxRate } = snapshot
   const roll = Motion.metricRoll()
-  const fluid = Motion.fluidProgress()
 
+  const intel = useMemo(() => computeGatewayIntelligence(snapshot), [snapshot])
   const realQuotas = useMemo(() => snapshot.quotas.filter((q) => q.hasRealWindows), [snapshot.quotas])
   const avgRemaining = useMemo(
     () =>
@@ -103,7 +111,7 @@ export function OverviewTab(props: {
 
   return (
     <>
-      {/* 1. 一屏总览主仪表舱（点击进入二级深度战报与趋势图） */}
+      {/* 1. 一屏总览主仪表舱（含算法效能评分环 + 动画趋势图，点击缩放进二级深度战报） */}
       <Section>
         <VStack {...insetListRowProps()}>
           <HeroGlassCard fill={spendHeroGradient(savedUsd > 0, snapshot.gatewayPaused)} spacing={12}>
@@ -120,9 +128,22 @@ export function OverviewTab(props: {
                 ) : null}
               </HStack>
               <Spacer />
-              <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
-                {snapshot.isDemo ? "演示" : formatClockHHMM(fetchedAt)}
-              </Text>
+              <HStack spacing={6} alignment="center">
+                <Text
+                  font={10}
+                  fontWeight="bold"
+                  fontDesign="rounded"
+                  monospacedDigit={true}
+                  foregroundStyle={intel.gradeColor}
+                  padding={{ horizontal: 6.5, vertical: 2.5 }}
+                  background={<Capsule fill={intel.gradeColor} opacity={0.15} />}
+                >
+                  {`效能 ${intel.total} · ${intel.grade}`}
+                </Text>
+                <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
+                  {snapshot.isDemo ? "演示" : formatClockHHMM(fetchedAt)}
+                </Text>
+              </HStack>
             </HStack>
 
             <Picker
@@ -176,49 +197,71 @@ export function OverviewTab(props: {
                     />
                   ) : (
                     <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
-                      {`${formatCount(usage.calls)} 次调用 · 轻点看趋势与热力图`}
+                      {`${formatCount(usage.calls)} 次调用 · ${intel.headline}`}
                     </Text>
                   )}
                 </VStack>
 
                 {heroSparkline.length >= 3 ? (
-                  <Chart frame={{ width: 106, height: 52 }} chartLegend="hidden" chartXAxis="hidden" chartYAxis="hidden">
-                    <AreaChart
-                      marks={heroSparkline.map((pt) => ({
-                        label: pt.label,
-                        value: pt.value,
-                        interpolationMethod: "monotone",
-                        foregroundStyle: savedUsd > 0 ? "rgba(52,199,89,0.22)" : "rgba(88,86,214,0.22)",
-                      }))}
-                    />
-                    <LineChart
-                      marks={heroSparkline.map((pt) => ({
-                        label: pt.label,
-                        value: pt.value,
-                        interpolationMethod: "monotone",
-                        foregroundStyle: savedUsd > 0 ? SystemTint.good : SystemTint.accent,
-                        lineStyle: { lineWidth: 2, lineCap: "round" },
-                      }))}
-                    />
-                  </Chart>
-                ) : null}
+                  <AnimatedChartReveal delayMs={60}>
+                    <Chart frame={{ width: 106, height: 52 }} chartLegend="hidden" chartXAxis="hidden" chartYAxis="hidden">
+                      <AreaChart
+                        marks={heroSparkline.map((pt) => ({
+                          label: pt.label,
+                          value: pt.value,
+                          interpolationMethod: "monotone",
+                          foregroundStyle: savedUsd > 0 ? "rgba(52,199,89,0.22)" : "rgba(88,86,214,0.22)",
+                        }))}
+                      />
+                      <LineChart
+                        marks={heroSparkline.map((pt) => ({
+                          label: pt.label,
+                          value: pt.value,
+                          interpolationMethod: "monotone",
+                          foregroundStyle: savedUsd > 0 ? SystemTint.good : SystemTint.accent,
+                          lineStyle: { lineWidth: 2, lineCap: "round" },
+                        }))}
+                      />
+                    </Chart>
+                  </AnimatedChartReveal>
+                ) : (
+                  <ProgressRing
+                    fraction={intel.total / 100}
+                    size={50}
+                    lineWidth={5}
+                    color={intel.gradeColor}
+                    glow={true}
+                    delayMs={60}
+                  >
+                    <Text font={13} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} foregroundStyle="label">
+                      {`${intel.total}`}
+                    </Text>
+                  </ProgressRing>
+                )}
               </HStack>
             </Button>
 
             {usage.errors > 0 ? (
-              <InlineBanner
-                tone="amber"
-                icon="exclamationmark.triangle.fill"
-                title={`${formatCount(usage.errors)} 次上游请求异常`}
-                message="进入实时路由排查自动兜底"
-                actionLabel="查轨迹"
-                onAction={() => props.onOpenRouting("trace")}
-              />
+              <VStack
+                matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: "overview-error-trace" } : undefined}
+              >
+                <InlineBanner
+                  tone="amber"
+                  icon="exclamationmark.triangle.fill"
+                  title={`${formatCount(usage.errors)} 次上游请求异常`}
+                  message="缩放进入实时路由排查自动兜底"
+                  actionLabel="查轨迹"
+                  onAction={() => {
+                    hapticLight()
+                    props.onOpenLiveRoutingPortal("overview-error-trace")
+                  }}
+                />
+              </VStack>
             ) : null}
           </HeroGlassCard>
         </VStack>
 
-        {/* 2. 2×2 多级入口 Bento 矩阵（一屏全览，轻点下钻二级页） */}
+        {/* 2. 2×2 多级入口 Bento 矩阵（支持双向 Hero-Zoom 推入与弹回） */}
         <VStack {...insetListRowProps()} padding={{ top: 10 }}>
           <LazyVGrid
             columns={[
@@ -227,7 +270,7 @@ export function OverviewTab(props: {
             ]}
             spacing={10}
           >
-            {/* Portal 1: 深度分析与趋势 */}
+            {/* Portal 1: 深度分析与算法效能评分（Hero-Zoom 双向） */}
             <Button
               buttonStyle="plain"
               matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: "overview-analytics-tile" } : undefined}
@@ -246,13 +289,15 @@ export function OverviewTab(props: {
                 </HStack>
                 <HStack alignment="center" spacing={9} frame={{ maxWidth: "infinity" }}>
                   <ProgressRing
-                    fraction={cacheShare ?? 0}
+                    fraction={cacheShare ?? intel.total / 100}
                     size={40}
                     lineWidth={4.5}
-                    color={SystemTint.accent}
+                    color={cacheShare !== null ? SystemTint.accent : intel.gradeColor}
+                    glow={true}
+                    delayMs={40}
                   >
                     <Text font={10.5} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} foregroundStyle="label">
-                      {cacheShare === null ? "—" : `${Math.round(cacheShare * 100)}%`}
+                      {cacheShare === null ? `${intel.total}` : `${Math.round(cacheShare * 100)}%`}
                     </Text>
                   </ProgressRing>
                   <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
@@ -260,26 +305,30 @@ export function OverviewTab(props: {
                       {formatTokensCompact(usage.cache_read || 0)}
                     </Text>
                     <Text font={10} foregroundStyle="secondaryLabel" lineLimit={1}>
-                      趋势 · 模型 · 热力
+                      {`效能 ${intel.total} · 全模型`}
                     </Text>
                   </VStack>
                 </HStack>
               </SurfaceCard>
             </Button>
 
-            {/* Portal 2: 实时路由与耗时 */}
+            {/* Portal 2: 实时路由（真正双向 Hero-Zoom 推入与返回动画！） */}
             <Button
               buttonStyle="plain"
+              matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: "overview-live-routing" } : undefined}
               action={() => {
                 hapticLight()
-                props.onOpenRouting("trace")
+                props.onOpenLiveRoutingPortal("overview-live-routing")
               }}
             >
               <SurfaceCard padding={13} spacing={8}>
                 <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-                  <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel">
-                    实时路由
-                  </Text>
+                  <HStack spacing={4} alignment="center">
+                    <StatusDot color={snapshot.traffic.requests > 0 ? SystemTint.good : SystemTint.accent} size={6} />
+                    <Text font={Type.caption} fontWeight="semibold" foregroundStyle="secondaryLabel">
+                      实时路由
+                    </Text>
+                  </HStack>
                   <Spacer />
                   <Image systemName="chevron.right" font={10} foregroundStyle="tertiaryLabel" />
                 </HStack>
@@ -357,7 +406,7 @@ export function OverviewTab(props: {
         </VStack>
       </Section>
 
-      {/* 3. 紧凑横向额度雷达条（一屏底部直接扫览，轻点缩放进二级详情） */}
+      {/* 3. 紧凑横向额度雷达条（波浪式从无到有向上伸长 + 轻点缩放进二级详情） */}
       {realQuotas.length > 0 ? (
         <Section
           header={
@@ -379,7 +428,7 @@ export function OverviewTab(props: {
             <SurfaceCard spacing={8} padding={12}>
               <ScrollView axes="horizontal" scrollIndicator="hidden" frame={{ height: PLOT_HEIGHT + 56 }}>
                 <LazyHStack alignment="bottom" spacing={6}>
-                  {realQuotas.map((quota) => {
+                  {realQuotas.map((quota, idx) => {
                     const pct = Math.round(quota.primaryWindow.remainingPercent)
                     const barColor = remainingQuotaColor(pct, quota.isExhausted)
                     const frac = quota.isExhausted || pct <= 0 ? 0.06 : Math.max(0.10, pct / 100)
@@ -389,7 +438,10 @@ export function OverviewTab(props: {
                         key={quota.key}
                         buttonStyle="plain"
                         matchedTransitionSource={zoomNamespace ? { namespace: zoomNamespace, id: source } : undefined}
-                        action={() => props.onOpenQuotaDetail(quota, source)}
+                        action={() => {
+                          hapticLight()
+                          props.onOpenQuotaDetail(quota, source)
+                        }}
                       >
                         <VStack alignment="center" spacing={4} frame={{ width: BAR_COL_WIDTH }}>
                           <VStack alignment="center" spacing={2} frame={{ height: PLOT_HEIGHT + 16, alignment: "bottom" }}>
@@ -404,13 +456,12 @@ export function OverviewTab(props: {
                             >
                               {`${pct}%`}
                             </Text>
-                            <RoundedRectangle
-                              cornerRadius={6}
-                              style="continuous"
-                              fill={barColor}
-                              frame={{ width: 24, height: PLOT_HEIGHT }}
-                              scaleEffect={{ x: 1, y: frac, anchor: "bottom" }}
-                              animation={fluid ? { animation: fluid, value: frac } : undefined}
+                            <AnimatedBarColumn
+                              fraction={frac}
+                              color={barColor}
+                              width={24}
+                              height={PLOT_HEIGHT}
+                              delayMs={Math.min(300, idx * 34)}
                             />
                           </VStack>
                           <ProviderIcon id={quota.provider} icon={quota.icon} name={quota.name} size={24} />

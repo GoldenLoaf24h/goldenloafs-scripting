@@ -5,7 +5,6 @@ import {
   Chart,
   HStack,
   Image,
-  LineCategoryChart,
   List,
   Picker,
   RoundedRectangle,
@@ -38,14 +37,27 @@ import {
   shortModelName,
 } from "../utils/format"
 import { hapticLight, hapticSelection, Motion, runWithSpring } from "../utils/motion"
-import { HEATMAP_LEVELS, heroAccentGradient, Radius, spendHeroGradient, SystemTint, Type } from "../utils/theme"
-import { QuietEmptyState, QuotaProgressBar, StatTile, StatusDot, StatusPill } from "./Primitives"
+import { computeGatewayIntelligence } from "../utils/scoring"
+import { heroAccentGradient, Radius, spendHeroGradient, SystemTint, Type } from "../utils/theme"
+import {
+  AnimatedChartReveal,
+  ProgressRing,
+  QuietEmptyState,
+  QuotaProgressBar,
+  StatTile,
+  StatusDot,
+  StatusPill,
+} from "./Primitives"
 import { ProviderIcon } from "./ProviderIcon"
-import { CandidateProviderPoolSection, mergeCandidateLadder } from "./LiveRouteStage"
-import { Hairline, HeroGlassCard, insetListRowProps } from "./Surface"
+import {
+  CandidateProviderPoolSection,
+  LiveRouteStage,
+  mergeCandidateLadder,
+} from "./LiveRouteStage"
+import { Hairline, HeroGlassCard, insetListRowProps, SurfaceCard } from "./Surface"
 
 /**
- * 二级页面 1：模型消费与路由省钱深度战报
+ * 二级页面 1：模型消费、路由省钱与 4 维算法效能深度战报
  */
 export function AnalyticsDetailView(props: {
   snapshot: DashboardSnapshot
@@ -56,6 +68,7 @@ export function AnalyticsDetailView(props: {
   const { usage, saved, fxRate } = snapshot
   const savedUsd = Math.max(0, (saved.alone || 0) - (saved.cost || 0))
   const savedPct = saved.alone > 0 && savedUsd > 0 ? Math.round((savedUsd / saved.alone) * 100) : 0
+  const intel = useMemo(() => computeGatewayIntelligence(snapshot), [snapshot])
 
   const models = useMemo(
     () =>
@@ -81,23 +94,81 @@ export function AnalyticsDetailView(props: {
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
     >
+      {/* 顶部省钱与算法综合评分舱 */}
       <Section>
         <VStack {...insetListRowProps()}>
-          <HeroGlassCard fill={spendHeroGradient(savedUsd > 0, false)} spacing={10}>
-            <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-              <Text font={Type.caption} foregroundStyle="secondaryLabel">
-                路由省钱战报
-              </Text>
-              <Spacer />
-              {savedPct > 0 ? <StatusPill label={`节省 ${savedPct}%`} color={SystemTint.good} icon="sparkles" /> : null}
+          <HeroGlassCard fill={spendHeroGradient(savedUsd > 0, false)} spacing={12}>
+            <HStack alignment="center" spacing={12} frame={{ maxWidth: "infinity" }}>
+              <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                <HStack spacing={6} alignment="center">
+                  <Text font={Type.caption} foregroundStyle="secondaryLabel">
+                    路由省钱战报
+                  </Text>
+                  {savedPct > 0 ? <StatusPill label={`省 ${savedPct}%`} color={SystemTint.good} icon="sparkles" /> : null}
+                </HStack>
+                <Text font={Type.hero} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} lineLimit={1} minScaleFactor={0.75}>
+                  {formatMoney(savedUsd, settings.currency, fxRate)}
+                </Text>
+                <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+                  {`实花 ${formatMoney(saved.cost || 0, settings.currency, fxRate)} · 单跑 ${formatMoney(saved.alone || 0, settings.currency, fxRate)}`}
+                </Text>
+              </VStack>
+
+              <ProgressRing
+                fraction={intel.total / 100}
+                size={60}
+                lineWidth={5.5}
+                color={intel.gradeColor}
+                glow={true}
+                delayMs={50}
+              >
+                <VStack alignment="center" spacing={0}>
+                  <Text font={16} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} foregroundStyle="label">
+                    {`${intel.total}`}
+                  </Text>
+                  <Text font={9} fontWeight="bold" foregroundStyle={intel.gradeColor}>
+                    {intel.grade}
+                  </Text>
+                </VStack>
+              </ProgressRing>
             </HStack>
-            <Text font={Type.hero} fontWeight="bold" fontDesign="rounded" monospacedDigit={true}>
-              {formatMoney(savedUsd, settings.currency, fxRate)}
-            </Text>
-            <Text font={Type.caption} foregroundStyle="secondaryLabel" monospacedDigit={true}>
-              {`路由实花 ${formatMoney(saved.cost || 0, settings.currency, fxRate)} · 单跑估算 ${formatMoney(saved.alone || 0, settings.currency, fxRate)}`}
-            </Text>
           </HeroGlassCard>
+        </VStack>
+      </Section>
+
+      {/* 4 维算法效能分解 */}
+      <Section
+        header={
+          <HStack>
+            <Text>算法效能四维评估</Text>
+            <Spacer />
+            <Text font={Type.micro} fontWeight="semibold" foregroundStyle={intel.gradeColor}>
+              {intel.headline}
+            </Text>
+          </HStack>
+        }
+      >
+        <VStack {...insetListRowProps()}>
+          <SurfaceCard padding={13} spacing={10}>
+            {intel.dimensions.map((dim, idx) => (
+              <VStack key={dim.key} alignment="leading" spacing={5} frame={{ maxWidth: "infinity" }}>
+                <HStack alignment="center" spacing={6} frame={{ maxWidth: "infinity" }}>
+                  <StatusDot color={dim.color} size={6} />
+                  <Text font={Type.subhead} fontWeight="semibold" foregroundStyle="label">
+                    {dim.label}
+                  </Text>
+                  <Text font={Type.micro} foregroundStyle="secondaryLabel" lineLimit={1}>
+                    {dim.detail}
+                  </Text>
+                  <Spacer />
+                  <Text font={Type.subhead} fontWeight="bold" fontDesign="rounded" foregroundStyle={dim.color} monospacedDigit={true}>
+                    {`${dim.score}`}
+                  </Text>
+                </HStack>
+                <QuotaProgressBar fraction={dim.score / 100} tint={dim.color} height={5} delayMs={idx * 55} />
+              </VStack>
+            ))}
+          </SurfaceCard>
         </VStack>
       </Section>
 
@@ -114,7 +185,7 @@ export function AnalyticsDetailView(props: {
 
       {groupSavings.length > 0 ? (
         <Section header={<Text>各路由组省钱贡献</Text>}>
-          {groupSavings.map((g) => {
+          {groupSavings.map((g, idx) => {
             const diff = Math.max(0, g.alone - g.cost)
             const ratio = g.alone > 0 ? diff / g.alone : 0
             return (
@@ -128,7 +199,7 @@ export function AnalyticsDetailView(props: {
                     {`省 ${formatMoney(diff, settings.currency, fxRate)}`}
                   </Text>
                 </HStack>
-                <QuotaProgressBar fraction={ratio} tint={SystemTint.good} />
+                <QuotaProgressBar fraction={ratio} tint={SystemTint.good} delayMs={idx * 40} />
                 <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
                   {`${formatCount(g.calls)} 次 · 实花 ${formatMoney(g.cost, settings.currency, fxRate)} / 单跑 ${formatMoney(g.alone, settings.currency, fxRate)}`}
                 </Text>
@@ -160,7 +231,7 @@ export function AnalyticsDetailView(props: {
                     {formatMoney(m.cost || 0, settings.currency, fxRate)}
                   </Text>
                 </HStack>
-                <QuotaProgressBar fraction={share} tint={SystemTint.accent} />
+                <QuotaProgressBar fraction={share} tint={SystemTint.accent} delayMs={Math.min(280, idx * 28)} />
               </VStack>
             )
           })
@@ -173,7 +244,177 @@ export function AnalyticsDetailView(props: {
 }
 
 /**
- * 二级页面 2：智能路由组成员与顺位详情
+ * 二级页面 2：总览双向 Hero-Zoom 实时路由指挥舱（进入与返回均有丝滑缩放过渡）
+ */
+export function LiveRoutingPortalView(props: {
+  snapshot: DashboardSnapshot
+  settings: MagpieSettings
+  navigationTransition?: CommonViewProps["navigationTransition"]
+  onOpenTraceDetail: (trace: NormalizedTraceItem) => void
+  onOpenTraceStream: () => void
+}) {
+  const { snapshot, settings } = props
+  const [focusedTraceId, setFocusedTraceId] = useState<number | null>(null)
+  const [subTab, setSubTab] = useState<"pool" | "recent">("pool")
+  const discAnim = Motion.disclosure()
+
+  const activeInFlightCount = useMemo(
+    () => snapshot.traces.filter((t) => !t.done).length,
+    [snapshot.traces]
+  )
+
+  const stageTrace = useMemo(() => {
+    if (focusedTraceId !== null) {
+      const found = snapshot.traces.find((t) => t.id === focusedTraceId)
+      if (found) return found
+    }
+    return snapshot.traces.find((t) => !t.done) || snapshot.traces[0] || null
+  }, [snapshot.traces, focusedTraceId])
+
+  const isPinnedHistory = Boolean(focusedTraceId !== null && stageTrace && stageTrace.id === focusedTraceId)
+  const stageCandidates = useMemo(() => (stageTrace ? mergeCandidateLadder(stageTrace) : []), [stageTrace])
+  const recentTraces = useMemo(() => snapshot.traces.slice(0, 12), [snapshot.traces])
+
+  return (
+    <List
+      listStyle="insetGroup"
+      navigationTitle="实时路由轨迹"
+      navigationBarTitleDisplayMode="inline"
+      navigationTransition={props.navigationTransition}
+    >
+      <Section>
+        <VStack {...insetListRowProps()}>
+          <LiveRouteStage
+            snapshot={snapshot}
+            settings={settings}
+            trace={stageTrace}
+            candidates={stageCandidates}
+            isPinnedHistory={isPinnedHistory}
+            activeInFlightCount={activeInFlightCount}
+            onClearPinnedHistory={() => setFocusedTraceId(null)}
+            onOpenTraceDetail={(t) => props.onOpenTraceDetail(t)}
+          />
+        </VStack>
+
+        <VStack {...insetListRowProps()} padding={{ top: 10 }}>
+          <Picker
+            title="子视图"
+            pickerStyle="segmented"
+            value={subTab}
+            onChanged={(val: string) => {
+              hapticSelection()
+              runWithSpring(() => setSubTab(val as "pool" | "recent"), discAnim)
+            }}
+          >
+            <Text tag="pool">供应商优选池</Text>
+            <Text tag="recent">{`最近轨迹 (${recentTraces.length})`}</Text>
+          </Picker>
+        </VStack>
+      </Section>
+
+      {subTab === "pool" ? (
+        <CandidateProviderPoolSection snapshot={snapshot} candidates={stageCandidates} />
+      ) : (
+        <Section
+          header={
+            <HStack>
+              <Text>最近请求（轻点回放，右侧进诊断）</Text>
+              <Spacer />
+              <Button
+                buttonStyle="plain"
+                action={() => {
+                  hapticLight()
+                  props.onOpenTraceStream()
+                }}
+              >
+                <Text font={Type.micro} fontWeight="semibold" foregroundStyle={SystemTint.accent}>
+                  全部筛选
+                </Text>
+              </Button>
+            </HStack>
+          }
+        >
+          {recentTraces.length > 0 ? (
+            recentTraces.map((trace) => {
+              const isFocused = stageTrace?.id === trace.id
+              const dotColor = trace.isError
+                ? SystemTint.danger
+                : !trace.done
+                  ? SystemTint.info
+                  : trace.rerouted
+                    ? SystemTint.warn
+                    : SystemTint.good
+              return (
+                <HStack key={trace.id} alignment="center" spacing={8} padding={{ vertical: 2 }} frame={{ maxWidth: "infinity" }}>
+                  <Button
+                    buttonStyle="plain"
+                    frame={{ maxWidth: "infinity", alignment: "leading" }}
+                    action={() => {
+                      hapticSelection()
+                      runWithSpring(
+                        () => setFocusedTraceId((cur: number | null) => (cur === trace.id ? null : trace.id)),
+                        Motion.heroSpring()
+                      )
+                    }}
+                  >
+                    <HStack spacing={8} alignment="center" frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                      <StatusDot color={dotColor} size={isFocused ? 8 : 6} />
+                      <ProviderIcon
+                        id={trace.order?.[0]?.provider || trace.provider}
+                        icon={snapshot.iconMap[trace.order?.[0]?.provider || ""] || trace.providerIcon || snapshot.iconMap[trace.provider]}
+                        name={trace.order?.[0]?.name || trace.provider || trace.servedModel}
+                        size={26}
+                      />
+                      <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                        <Text
+                          font={Type.subhead}
+                          fontWeight={isFocused ? "bold" : "semibold"}
+                          foregroundStyle={isFocused ? SystemTint.accent : "label"}
+                          lineLimit={1}
+                        >
+                          {shortModelName(trace.servedModel)}
+                        </Text>
+                        <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+                          {`${formatClockHHMMSS(trace.time)} · ${trace.groupName || trace.agent}`}
+                        </Text>
+                      </VStack>
+                      <Text
+                        font={Type.caption}
+                        fontWeight={!trace.done || trace.isError ? "semibold" : "medium"}
+                        foregroundStyle={!trace.done || trace.isError ? dotColor : "secondaryLabel"}
+                        monospacedDigit={true}
+                      >
+                        {trace.done ? formatLatency(trace.ms) : "流式中"}
+                      </Text>
+                    </HStack>
+                  </Button>
+                  <Button
+                    buttonStyle="plain"
+                    action={() => {
+                      hapticLight()
+                      props.onOpenTraceDetail(trace)
+                    }}
+                  >
+                    <Image systemName="chevron.right.circle.fill" font={17} foregroundStyle={isFocused ? SystemTint.accent : "tertiaryLabel"} />
+                  </Button>
+                </HStack>
+              )
+            })
+          ) : (
+            <QuietEmptyState
+              systemImage="point.3.connected.trianglepath.dotted"
+              title="暂无实时轨迹"
+              message="等待 Agent 发起请求，数据会自动实时同步。"
+            />
+          )}
+        </Section>
+      )}
+    </List>
+  )
+}
+
+/**
+ * 二级页面 3：智能路由组成员与顺位详情
  */
 export function RoutingGroupDetailView(props: {
   group: MagpieGroupEntry
@@ -254,7 +495,7 @@ export function RoutingGroupDetailView(props: {
 }
 
 /**
- * 二级页面 3：MCP 服务工具级调用与延迟详情
+ * 二级页面 4：MCP 服务工具级调用与延迟详情
  */
 export function McpServerDetailView(props: {
   server: MagpieMcpServer
@@ -284,22 +525,24 @@ export function McpServerDetailView(props: {
 
       {tools.length >= 2 ? (
         <Section header={<Text>工具调用分布图</Text>}>
-          <Chart frame={{ height: 140 }} chartLegend="hidden" chartXAxis="hidden">
-            <BarChart
-              marks={tools.slice(0, 8).map((t) => ({
-                label: t.name,
-                value: t.calls,
-                cornerRadius: 4,
-                foregroundStyle: t.failed > 0 ? SystemTint.warn : SystemTint.accent,
-              }))}
-            />
-          </Chart>
+          <AnimatedChartReveal delayMs={40}>
+            <Chart frame={{ height: 140 }} chartLegend="hidden" chartXAxis="hidden">
+              <BarChart
+                marks={tools.slice(0, 8).map((t) => ({
+                  label: t.name,
+                  value: t.calls,
+                  cornerRadius: 4,
+                  foregroundStyle: t.failed > 0 ? SystemTint.warn : SystemTint.accent,
+                }))}
+              />
+            </Chart>
+          </AnimatedChartReveal>
         </Section>
       ) : null}
 
       <Section header={<Text>{`工具列表 (${tools.length})`}</Text>}>
         {tools.length > 0 ? (
-          tools.map((tool) => {
+          tools.map((tool, idx) => {
             const rate = tool.calls > 0 ? (tool.calls - tool.failed) / tool.calls : 1
             return (
               <VStack key={tool.name} alignment="leading" spacing={5} padding={{ vertical: 3 }}>
@@ -316,7 +559,7 @@ export function McpServerDetailView(props: {
                     {`${formatCount(tool.calls)} 次${tool.failed > 0 ? ` · ${tool.failed} 错` : ""}`}
                   </Text>
                 </HStack>
-                <QuotaProgressBar fraction={rate} tint={rate >= 0.95 ? SystemTint.good : SystemTint.warn} />
+                <QuotaProgressBar fraction={rate} tint={rate >= 0.95 ? SystemTint.good : SystemTint.warn} delayMs={idx * 30} />
                 {tool.last_error ? (
                   <Text font={Type.micro} foregroundStyle={SystemTint.danger} lineLimit={2}>
                     {`最近错误：${tool.last_error}`}
@@ -334,7 +577,7 @@ export function McpServerDetailView(props: {
 }
 
 /**
- * 二级页面 4：单条路由轨迹完整链路诊断
+ * 二级/三级页面 5：单条路由轨迹完整链路诊断
  */
 export function TraceDetailView(props: {
   trace: NormalizedTraceItem
@@ -469,7 +712,7 @@ export function TraceDetailView(props: {
                     {active ? "流式中…" : `${attempt.status || "—"} · ${formatLatency(attempt.ms ?? 0)}`}
                   </Text>
                 </HStack>
-                <QuotaProgressBar fraction={frac} tint={tone} />
+                <QuotaProgressBar fraction={frac} tint={tone} delayMs={idx * 45} />
                 {attempt.error ? (
                   <Text font={Type.micro} foregroundStyle={SystemTint.danger} lineLimit={2}>
                     {attempt.error}
@@ -517,7 +760,7 @@ export function TraceDetailView(props: {
 }
 
 /**
- * 二级页面 5：供应商候选池全景（严格按提供商合并，展开看全部账号顺位）
+ * 二级页面 6：供应商优选池全景（严格按提供商合并，丝滑弹簧展开看全部账号顺位）
  */
 export function CandidatePoolDetailView(props: {
   trace: NormalizedTraceItem
@@ -529,7 +772,7 @@ export function CandidatePoolDetailView(props: {
   return (
     <List
       listStyle="insetGroup"
-      navigationTitle="供应商候选池"
+      navigationTitle="供应商优选池"
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
     >
@@ -557,7 +800,7 @@ export function CandidatePoolDetailView(props: {
 }
 
 /**
- * 二级页面 6：全部实时请求流（筛选 + 点击直接进入三级单条诊断）
+ * 二级页面 7：全部实时请求流（筛选 + 点击直接进入三级单条诊断）
  */
 export function TraceStreamDetailView(props: {
   snapshot: DashboardSnapshot
