@@ -2,6 +2,17 @@
 
 ---
 
+## v6.1.1 — 2026-12-09
+> 提交：`b40e092`、`18a1eba`｜自动打包：`ffeadb9`
+
+### 紧急修复
+- **修复订阅额度展开抽屉点击账号进详情白屏并闪退/退出（`QuotasTab`、`QuotaDetailSheet`、`DashboardRootView`）**：
+  - 移除展开抽屉（`clipped={true}` + `transition` + `contextMenu`）内子账号按钮的 `matchedTransitionSource`，并让 `zoomTransition(source)` 在 `source` 为空时返回 `undefined`，改用稳定的原生 SwiftUI Push/Pop，彻底消除 iOS 18+ Zoom 快照死锁导致的白屏与看门狗退出；同步预防性修复 `RoutingTab` 供应商分组抽屉进入 `ProviderDetailView` 的同源风险。
+  - 重构 `QuotaDetailSheet` 45 天余量走势图：移除易在 Scripting 桥接层崩溃/死循环的 `chartXSelection`、复杂对象型 `chartYAxis` 与 `RuleLineForLabelChart`，改用已验证稳定的 `AnimatedChartReveal` + `AreaChart` + `LineChart`；同时加固 `quota.user` 空值保护。
+  - 修正 `DashboardRootView` 在打开 `QuotaDetailSheet` 时的 `scope` 回退逻辑（保持 `"quotas"` 不中途切回 `"overview"`），并移除 `navigationDestination.content` 内冗余动态 `key`。
+
+---
+
 ## v6.1.0 — 2026-12-09
 > 提交：`2f71669`（Batch 1/3）、`ebc9f60`（Batch 2/3）、`6257287`（Batch 3/3）｜自动打包：`0d7c795`
 
@@ -22,8 +33,8 @@
 - **全链路双向 Hero-Zoom 门户**：补齐总览页「网关管控」「健康体检」「账号额度雷达（全部）」的独立导航门户（`ControlPortalView`、`HealthPortalView`、`QuotasPortalView`），与「缓存与战报」「实时路由」构成 100% 双向缩放有来有回体验，全部接入 0ms SWR 缓存直出。
 - **账号额度雷达充足优先 & 二级排序菜单**：总览页额度雷达默认按「充足优先（`abundant`）」展示，顶部新增原生 iOS 二级 `Menu`，支持「充足优先 / 告急优先 / 置顶优先 / 名称排序」一键切换并持久化（`MagpieSettings.quotaSortMode`）。
 - **订阅额度 & 供应商同商分组折叠 + 账号下钻**：
-  - `QuotasTab` 新增 `groupQuotasByProvider`，同提供商多账号合并为单张 120Hz 可展开 `SurfaceCard`，展开后点击任一账号双向 Hero-Zoom 进入 `QuotaDetailSheet`，长按 `contextMenu` 支持快速置顶与刷新。
-  - `RoutingTab` 抽离可复用的 `GatewayControlSections` 并新增 `groupProvidersByVendor`，供应商按厂商归类为 120Hz 可展开卡片，展开后点击账号进入全新 `ProviderDetailView`（展示计费模式、Base URL、Key 池状态与实时切换/冷却信息）。
+  - `QuotasTab` 新增 `groupQuotasByProvider`，同提供商多账号合并为单张 120Hz 可展开 `SurfaceCard`，展开后点击任一账号进入 `QuotaDetailSheet`，长按 `contextMenu` 支持快速置顶与刷新。
+  - `RoutingTab` 抽离可复用的 `GatewayControlSections` 并新增 `groupProvidersByVendor`，供应商按厂商归类为 120Hz 可展开卡片，展开后点击账号进入全新 `ProviderDetailView`。
 - **全量 API 深度挖掘与创新可视化看板**：
   - 总览 Hero 头部新增实时带宽遥测胶囊（`traffic.requests`、`↑up ↓down`）。
   - `AnalyticsDetailView` 新增 **Token 构成光谱（`AnimatedSpectrumBar`）**、**每日省钱趋势柱图（`BarChart`，基于 `saved.days`）** 与 **28 天活跃度热力图（`ActivityHeatmapGrid`，基于 `/api/heatmap`）**。

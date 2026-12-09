@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-09 — 发布 Magpie Dashboard v6.1.1（修复订阅额度抽屉进详情白屏闪退）
+
+### 问题与根因排查
+- **现象**：在「订阅额度」点击提供商展开账号列表后，点击任一账号进入详情页会停留在纯白页面，过一段时间后脚本直接退出。
+- **多重根因定位**：
+  1. **`matchedTransitionSource` + `contextMenu` 嵌套于 `clipped={true}` 动态抽屉**：`QuotasTab`（以及 `RoutingTab` 的供应商抽屉）在带 `transition={drawerTransition}` 与 `clipped={true}` 的展开容器内，为同时带 `contextMenu` 的按钮绑定了 `matchedTransitionSource`，在 iOS 18+ SwiftUI 触发 `zoom` 转场时极易导致快照卡死白屏并触发系统看门狗退出。
+  2. **`QuotaDetailSheet` 高危图表桥接调用**：仅当 `scope="quotas"` 时才会拉取 `quotaHistory`，因此从订阅额度进入 `QuotaDetailSheet` 是唯一触发历史图表渲染的路径；原图表使用了 `chartXSelection`、复杂对象型 `chartYAxis` 与 `RuleLineForLabelChart`，容易在 Scripting SwiftUI 桥接层触发崩溃或无限布局重绘。
+  3. **`DashboardRootView` 作用域与动态 `key` 抖动**：从总览门户进入 `QuotaDetailSheet` 时 `scope` 回退到 `"overview"`，且 `navigationDestination.content` 内给 `QuotaDetailSheet` 加了动态 `key`。
+
+### 修复与验证
+1. 移除 `QuotasTab.tsx` 与 `RoutingTab.tsx` 展开抽屉内按钮的 `matchedTransitionSource`（传入空 `source=""`，由 `zoomTransition` 返回 `undefined` 走原生稳定 Push/Pop），并将 `QuotasTab` 抽屉行背景替换为 `RoundedRectangle`；静态 Bento 门户与非抽屉入口保留完整 Hero-Zoom。
+2. 将 `QuotaDetailSheet.tsx` 45 天走势图重构为经过验证的 `AnimatedChartReveal` + `AreaChart` + `LineChart`，并加固 `quota.user` 空值保护。
+3. 修正 `DashboardRootView.tsx` 中 `topDetail.kind === "quota"` 时的 `scope` 保持逻辑并移除冗余 `key`。
+4. 静态导入/导出校验 `ERRORS=0`；推送 `b40e092`、`18a1eba`，验证 CI 自动打包 `ffeadb9` 落地，并同步云端知识库与 AI 记忆。
+
+---
+
 ## 2026-12-09 — 发布 Magpie Dashboard v6.1.0（真正层级返回栈 · 小组件三端重构 · 呼吸骨架屏与全门户预热）
 
 ### 问题与根因排查
@@ -45,7 +62,7 @@
 
 ## 后续 Backlog（v6.2+ 规划）
 
-- [ ] **真机手感微调**：在真机实测 v6.1.0 后，验证小组件（Small/Medium/Large）各尺寸密度与 3 级层级返回的缩放流畅度。
+- [ ] **真机手感微调**：在真机实测 v6.1.1 后，验证抽屉下钻流畅度、小组件（Small/Medium/Large）各尺寸密度与 3 级层级返回手感。
 - [ ] **iOS 26 Liquid Glass 增强**：参考 `docs/scripting-ui-motion-guide.md`，在支持 iOS 26+ 的设备上为顶部指挥舱与悬浮状态胶囊按需启用 `glassEffect` + `UIGlass.regular().interactive(true)`。
 - [ ] **多脚本 CI 泛化**：后续若新增第二个 Scripting 脚本，将 `.github/workflows/pack-magpie.yml` 升级为遍历 `scripts/*` 的矩阵/通用自动打包工作流。
 - [ ] **实时活动（Live Activity）探索**：评估利用 Scripting `live_activity` API 在灵动岛实时展示长耗时流式请求的当前跳数与耗时。
