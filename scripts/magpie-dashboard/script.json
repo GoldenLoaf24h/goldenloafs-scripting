@@ -10,8 +10,8 @@
   "permissions": null,
   "color": "rgba(88, 86, 214, 1)",
   "name": "Magpie Dashboard",
-  "version": "6.2.0",
-  "description": "Magpie 远程监控与管控看板：今日费用/消耗 Token/缓存率主页与小组件升级、0ms 磁盘 SWR 冷启动秒开与 120Hz 弹性动效",
+  "version": "6.2.1",
+  "description": "Magpie 远程监控与管控看板：Token 首位视觉布局（主页与三端/锁屏小组件同步对调费用与 Token）、0ms 磁盘 SWR 冷启动与 120Hz 动效",
   "runInApp": true,
   "localizedNames": {
     "en": "Magpie Dashboard",
@@ -23,8 +23,8 @@
   "remoteResource": null,
   "entry": "index.tsx",
   "localizedDescriptions": {
-    "zh": "v6.2.0：主页与三端/锁屏小组件全面升级呈现今日费用、消耗 Token 与缓存率；新增 0ms 磁盘 SWR 冷启动秒开、修复预热循环、移除首页重型图表桥接、升级 16ms 120Hz 弹性动效曲线。",
-    "zh-Hant": "v6.2.0：主頁與三端/鎖屏小元件全面升級呈現今日費用、消耗 Token 與快取率；新增 0ms 磁碟 SWR 冷啟動秒開、修復預熱循環、移除首頁重型圖表橋接、升級 16ms 120Hz 彈性動效曲線。",
-    "en": "Native iOS Magpie telemetry with Token/Cache/Cost hero & widgets, 0ms disk SWR cold start, and 120Hz spring motion"
+    "zh": "v6.2.1：主页 Hero 与三端/锁屏小组件将消耗 Token 调整至首位主视觉，费用与省钱数据移至玻璃遥测条协同展示；保留 0ms 磁盘 SWR 冷启动与 16ms 120Hz 弹性动效。",
+    "zh-Hant": "v6.2.1：主頁 Hero 與三端/鎖屏小元件將消耗 Token 調整至首位主視覺，費用與省錢數據移至玻璃遙測條協同展示；保留 0ms 磁碟 SWR 冷啟動與 16ms 120Hz 彈性動效。",
+    "en": "Native iOS Magpie telemetry with Token-first hero & widgets, cost & cache telemetry strip, 0ms disk SWR cold start, and 120Hz motion"
   }
 }

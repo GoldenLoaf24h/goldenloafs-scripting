@@ -173,6 +173,10 @@ function SmallWidget({ payload }: { payload: WidgetSnapshotPayload }) {
   const { mode, filters } = parseWidgetMode()
   const top = pickQuotas(payload.quotas, filters, 1)[0]
   const showQuota = mode === "quota" || (filters.length > 0 && Boolean(top))
+  const totalTokens = Number(payload.todayTotalTokens || 0)
+  const tokenText = totalTokens > 0 ? formatTokensCompact(totalTokens) : `${formatCount(payload.todayCalls)}次`
+  const costText = formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)
+  const currencyIcon = payload.currency === "USD" ? "dollarsign.circle.fill" : "yensign.circle.fill"
 
   if (showQuota && top) {
     const pct = Math.round(top.primaryWindow.remainingPercent)
@@ -206,7 +210,7 @@ function SmallWidget({ payload }: { payload: WidgetSnapshotPayload }) {
           </Text>
           <Spacer />
           <Text font={9.5} fontWeight="semibold" foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
-            {formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)}
+            {totalTokens > 0 ? tokenText : costText}
           </Text>
         </HStack>
       </VStack>
@@ -214,16 +218,15 @@ function SmallWidget({ payload }: { payload: WidgetSnapshotPayload }) {
   }
 
   const cachePct = Math.round(payload.todayCacheRatio * 100)
-  const totalTokens = Number(payload.todayTotalTokens || 0)
-  const tokenText = totalTokens > 0 ? formatTokensCompact(totalTokens) : `${formatCount(payload.todayCalls)}次`
   const cacheColor = cachePct >= 75 ? SystemTint.good : cachePct >= 45 ? SystemTint.accent : SystemTint.warn
+  const hasIo = Boolean(payload.todayInputTokens || payload.todayOutputTokens)
 
   return (
     <VStack alignment="leading" spacing={4.5} padding={12} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
       <HStack alignment="center" spacing={4} frame={{ maxWidth: "infinity" }}>
         <Circle fill={payload.gatewayPaused ? SystemTint.warn : SystemTint.good} frame={{ width: 6.5, height: 6.5 }} />
         <Text font={11} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
-          {payload.activeRequests > 0 ? `${payload.activeRequests} 并发` : "今日费用"}
+          {payload.activeRequests > 0 ? `${payload.activeRequests} 并发` : "今日 Token"}
         </Text>
         <Spacer />
         <RefreshChip payload={payload} />
@@ -231,9 +234,21 @@ function SmallWidget({ payload }: { payload: WidgetSnapshotPayload }) {
 
       <VStack alignment="leading" spacing={2}>
         <Text font={23} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} lineLimit={1} minScaleFactor={0.72} widgetAccentable={true}>
-          {formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)}
+          {tokenText}
         </Text>
-        {payload.todaySavedUsd > 0 ? (
+        {hasIo ? (
+          <HStack
+            spacing={3}
+            alignment="center"
+            padding={{ horizontal: 6, vertical: 1.5 }}
+            background={<Capsule fill={SystemTint.accent} opacity={0.14} />}
+          >
+            <Image systemName="bolt.fill" font={8} foregroundStyle={SystemTint.accent} />
+            <Text font={9} fontWeight="semibold" foregroundStyle={SystemTint.accent} monospacedDigit={true} lineLimit={1} minScaleFactor={0.8}>
+              {`入 ${formatTokensCompact(payload.todayInputTokens || 0)} · 出 ${formatTokensCompact(payload.todayOutputTokens || 0)}`}
+            </Text>
+          </HStack>
+        ) : payload.todaySavedUsd > 0 ? (
           <HStack
             spacing={3}
             alignment="center"
@@ -252,7 +267,7 @@ function SmallWidget({ payload }: { payload: WidgetSnapshotPayload }) {
 
       <SmartMiniPulseBars series={payload.todaySeries} height={17} barCount={10} positive={payload.todaySavedUsd > 0} />
 
-      {/* 底部核心双指标：今日消耗 Token + 缓存率 */}
+      {/* 底部核心双指标：今日费用 + 缓存率 */}
       <HStack
         alignment="center"
         spacing={6}
@@ -261,9 +276,9 @@ function SmallWidget({ payload }: { payload: WidgetSnapshotPayload }) {
         background={<RoundedRectangle cornerRadius={8} style="continuous" fill={SystemTint.badgeBg} opacity={0.55} />}
       >
         <HStack spacing={2.5} alignment="center">
-          <Image systemName="bolt.fill" font={8} foregroundStyle={SystemTint.accent} />
-          <Text font={9.5} fontWeight="bold" fontDesign="rounded" foregroundStyle="label" monospacedDigit={true} lineLimit={1}>
-            {tokenText}
+          <Image systemName={currencyIcon} font={8} foregroundStyle={payload.todaySavedUsd > 0 ? SystemTint.good : SystemTint.accent} />
+          <Text font={9.5} fontWeight="bold" fontDesign="rounded" foregroundStyle="label" monospacedDigit={true} lineLimit={1} minScaleFactor={0.8}>
+            {costText}
           </Text>
         </HStack>
         <Spacer />
@@ -284,7 +299,10 @@ function MediumWidget({ payload }: { payload: WidgetSnapshotPayload }) {
   const cachePct = Math.round(payload.todayCacheRatio * 100)
   const totalTokens = Number(payload.todayTotalTokens || 0)
   const tokenText = totalTokens > 0 ? formatTokensCompact(totalTokens) : `${formatCount(payload.todayCalls)}次`
+  const costText = formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)
+  const currencyIcon = payload.currency === "USD" ? "dollarsign.circle.fill" : "yensign.circle.fill"
   const cacheColor = cachePct >= 75 ? SystemTint.good : cachePct >= 45 ? SystemTint.accent : SystemTint.warn
+  const hasIo = Boolean(payload.todayInputTokens || payload.todayOutputTokens)
 
   return (
     <HStack spacing={13} padding={13} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
@@ -292,17 +310,29 @@ function MediumWidget({ payload }: { payload: WidgetSnapshotPayload }) {
         <HStack spacing={5} alignment="center" frame={{ maxWidth: "infinity" }}>
           <Circle fill={payload.gatewayPaused ? SystemTint.warn : SystemTint.good} frame={{ width: 6.5, height: 6.5 }} />
           <Text font={11} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
-            {payload.activeRequests > 0 ? `${payload.activeRequests} 并发` : "今日费用"}
+            {payload.activeRequests > 0 ? `${payload.activeRequests} 并发` : "今日 Token"}
           </Text>
           <Spacer />
           <RefreshChip payload={payload} />
         </HStack>
 
         <Text font={22} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} lineLimit={1} minScaleFactor={0.72} widgetAccentable={true}>
-          {formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)}
+          {tokenText}
         </Text>
 
-        {payload.todaySavedUsd > 0 ? (
+        {hasIo ? (
+          <HStack
+            spacing={3}
+            alignment="center"
+            padding={{ horizontal: 6, vertical: 1.5 }}
+            background={<Capsule fill={SystemTint.accent} opacity={0.14} />}
+          >
+            <Image systemName="bolt.fill" font={8} foregroundStyle={SystemTint.accent} />
+            <Text font={9} fontWeight="semibold" foregroundStyle={SystemTint.accent} monospacedDigit={true} lineLimit={1} minScaleFactor={0.78}>
+              {`入 ${formatTokensCompact(payload.todayInputTokens || 0)} · 出 ${formatTokensCompact(payload.todayOutputTokens || 0)}`}
+            </Text>
+          </HStack>
+        ) : payload.todaySavedUsd > 0 ? (
           <HStack
             spacing={3}
             alignment="center"
@@ -320,7 +350,7 @@ function MediumWidget({ payload }: { payload: WidgetSnapshotPayload }) {
 
         <Spacer minLength={0} />
 
-        {/* 消耗 Token + 缓存率 紧凑玻璃条 */}
+        {/* 今日费用 + 缓存率 紧凑玻璃条 */}
         <HStack
           alignment="center"
           spacing={4}
@@ -329,9 +359,9 @@ function MediumWidget({ payload }: { payload: WidgetSnapshotPayload }) {
           background={<RoundedRectangle cornerRadius={8} style="continuous" fill={SystemTint.badgeBg} opacity={0.55} />}
         >
           <HStack spacing={2.5} alignment="center">
-            <Image systemName="bolt.fill" font={8} foregroundStyle={SystemTint.accent} />
-            <Text font={9.5} fontWeight="bold" fontDesign="rounded" foregroundStyle="label" monospacedDigit={true} lineLimit={1}>
-              {tokenText}
+            <Image systemName={currencyIcon} font={8} foregroundStyle={payload.todaySavedUsd > 0 ? SystemTint.good : SystemTint.accent} />
+            <Text font={9.5} fontWeight="bold" fontDesign="rounded" foregroundStyle="label" monospacedDigit={true} lineLimit={1} minScaleFactor={0.8}>
+              {costText}
             </Text>
           </HStack>
           <Spacer />
@@ -361,7 +391,9 @@ function LargeWidget({ payload }: { payload: WidgetSnapshotPayload }) {
   const cachePct = Math.round(payload.todayCacheRatio * 100)
   const totalTokens = Number(payload.todayTotalTokens || 0)
   const tokenText = totalTokens > 0 ? formatTokensCompact(totalTokens) : `${formatCount(payload.todayCalls)}次`
+  const costText = formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)
   const cacheColor = cachePct >= 75 ? SystemTint.good : cachePct >= 45 ? SystemTint.accent : SystemTint.warn
+  const hasIo = Boolean(payload.todayInputTokens || payload.todayOutputTokens)
 
   return (
     <VStack alignment="leading" spacing={8} padding={14} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
@@ -390,12 +422,24 @@ function LargeWidget({ payload }: { payload: WidgetSnapshotPayload }) {
       <HStack alignment="bottom" spacing={12} frame={{ maxWidth: "infinity" }}>
         <VStack alignment="leading" spacing={3}>
           <Text font={10} foregroundStyle="secondaryLabel">
-            今日费用
+            今日消耗 Token
           </Text>
           <Text font={26} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} lineLimit={1} widgetAccentable={true}>
-            {formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)}
+            {tokenText}
           </Text>
-          {payload.todaySavedUsd > 0 ? (
+          {hasIo ? (
+            <HStack
+              spacing={3}
+              alignment="center"
+              padding={{ horizontal: 6, vertical: 1.5 }}
+              background={<Capsule fill={SystemTint.accent} opacity={0.14} />}
+            >
+              <Image systemName="bolt.fill" font={8.5} foregroundStyle={SystemTint.accent} />
+              <Text font={10} fontWeight="semibold" foregroundStyle={SystemTint.accent} monospacedDigit={true} lineLimit={1}>
+                {`入 ${formatTokensCompact(payload.todayInputTokens || 0)} · 出 ${formatTokensCompact(payload.todayOutputTokens || 0)}`}
+              </Text>
+            </HStack>
+          ) : payload.todaySavedUsd > 0 ? (
             <HStack
               spacing={3}
               alignment="center"
@@ -415,7 +459,7 @@ function LargeWidget({ payload }: { payload: WidgetSnapshotPayload }) {
         </VStack>
       </HStack>
 
-      {/* 三联核心指标带：消耗 Token · 缓存率 · 今日调用 */}
+      {/* 三联核心指标带：今日费用 · 缓存率 · 调用与首字 */}
       <HStack
         alignment="center"
         spacing={6}
@@ -424,9 +468,9 @@ function LargeWidget({ payload }: { payload: WidgetSnapshotPayload }) {
         background={<RoundedRectangle cornerRadius={10} style="continuous" fill={SystemTint.badgeBg} opacity={0.55} />}
       >
         <VStack alignment="center" spacing={1.5} frame={{ maxWidth: "infinity" }}>
-          <Text font={9} foregroundStyle="secondaryLabel">消耗 Token</Text>
-          <Text font={12.5} fontWeight="bold" fontDesign="rounded" foregroundStyle="label" monospacedDigit={true} lineLimit={1}>
-            {tokenText}
+          <Text font={9} foregroundStyle="secondaryLabel">今日费用</Text>
+          <Text font={12.5} fontWeight="bold" fontDesign="rounded" foregroundStyle="label" monospacedDigit={true} lineLimit={1} minScaleFactor={0.8}>
+            {costText}
           </Text>
         </VStack>
         <VStack alignment="center" spacing={1.5} frame={{ maxWidth: "infinity" }}>
@@ -479,6 +523,8 @@ function AccessoryRectangularWidget({ payload }: { payload: WidgetSnapshotPayloa
   const first = payload.quotas[0]
   const hasReal = Boolean(first?.hasRealWindows)
   const frac = !first ? 0 : hasReal ? Math.min(1, Math.max(0, first.primaryWindow.remainingPercent / 100)) : 1
+  const totalTokens = Number(payload.todayTotalTokens || 0)
+  const tokenText = totalTokens > 0 ? formatTokensCompact(totalTokens) : `${formatCount(payload.todayCalls)}次`
 
   return (
     <ZStack>
@@ -490,14 +536,14 @@ function AccessoryRectangularWidget({ payload }: { payload: WidgetSnapshotPayloa
           </Text>
           <Spacer />
           <Text font={11.5} fontWeight="semibold" monospacedDigit={true} lineLimit={1}>
-            {formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)}
+            {tokenText}
           </Text>
         </HStack>
         {first && hasReal ? (
           <Gauge value={frac} min={0} max={1} gaugeStyle="accessoryLinearCapacity" label={<Text>{first.name}</Text>} labelsHidden={true} />
         ) : null}
         <Text font={10} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
-          {`${payload.todayTotalTokens ? `${formatTokensCompact(payload.todayTotalTokens)} · ` : ""}缓${Math.round(payload.todayCacheRatio * 100)}%${first && hasReal ? ` · 余${Math.round(first.primaryWindow.remainingPercent)}%` : ""}`}
+          {`${formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)} · 缓${Math.round(payload.todayCacheRatio * 100)}%${first && hasReal ? ` · 余${Math.round(first.primaryWindow.remainingPercent)}%` : ""}`}
         </Text>
       </VStack>
     </ZStack>

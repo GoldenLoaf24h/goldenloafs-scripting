@@ -134,7 +134,7 @@ export function OverviewTab(props: {
 
   return (
     <>
-      {/* 1. 一屏总览主仪表舱（费用 · 消耗 Token · 缓存率 黄金三联 + 零桥接开销微脉冲柱图） */}
+      {/* 1. 一屏总览主仪表舱（消耗 Token 首位 · 费用 · 缓存率 黄金三联 + 零桥接开销微脉冲柱图） */}
       <Section>
         <VStack {...insetListRowProps()}>
           <HeroGlassCard fill={spendHeroGradient(savedUsd > 0, snapshot.gatewayPaused)} spacing={12}>
@@ -194,12 +194,12 @@ export function OverviewTab(props: {
               }}
             >
               <VStack spacing={11} frame={{ maxWidth: "infinity" }}>
-                {/* 主视觉行：今日费用 + 省钱胶囊 + 120Hz 微脉冲柱图 */}
+                {/* 主视觉行：今日消耗 Token（首位） + 收发拆解 + 120Hz 微脉冲柱图 */}
                 <HStack alignment="bottom" spacing={12} frame={{ maxWidth: "infinity" }}>
                   <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                     <HStack spacing={4} alignment="center">
                       <Text font={Type.caption} foregroundStyle="secondaryLabel">
-                        {`${friendlyPeriodLabel(snapshot.period)}费用`}
+                        {`${friendlyPeriodLabel(snapshot.period)}消耗 Token`}
                       </Text>
                       <Image systemName="chevron.right" font={9.5} foregroundStyle="tertiaryLabel" />
                     </HStack>
@@ -212,15 +212,15 @@ export function OverviewTab(props: {
                       lineLimit={1}
                       minScaleFactor={0.72}
                       contentTransition={roll ? "numericText" : undefined}
-                      animation={roll ? { animation: roll, value: spendText } : undefined}
+                      animation={roll ? { animation: roll, value: totalTokensText } : undefined}
                     >
-                      {spendText}
+                      {totalTokensText}
                     </Text>
-                    {savedUsd > 0 ? (
+                    {totalTokens > 0 ? (
                       <StatusPill
-                        label={`已省 ${formatMoney(savedUsd, settings.currency, fxRate)}${savedPct > 0 ? ` · ${savedPct}%` : ""}`}
-                        color={SystemTint.good}
-                        icon="sparkles"
+                        label={`入 ${formatTokensCompact(usage.input || 0)} · 出 ${formatTokensCompact(usage.output || 0)}`}
+                        color={SystemTint.accent}
+                        icon="bolt.fill"
                       />
                     ) : (
                       <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
@@ -247,7 +247,7 @@ export function OverviewTab(props: {
                   )}
                 </HStack>
 
-                {/* 核心三联玻璃遥测底座：消耗 Token · 缓存命中率 · 调用/首字 */}
+                {/* 核心三联玻璃遥测底座：今日费用 · 缓存率 · 调用次数 */}
                 <HStack
                   alignment="center"
                   spacing={0}
@@ -257,9 +257,13 @@ export function OverviewTab(props: {
                 >
                   <VStack alignment="center" spacing={2.5} frame={{ maxWidth: "infinity" }}>
                     <HStack spacing={3} alignment="center">
-                      <Image systemName="bolt.fill" font={9} foregroundStyle={SystemTint.accent} />
+                      <Image
+                        systemName={settings.currency === "USD" ? "dollarsign.circle.fill" : "yensign.circle.fill"}
+                        font={9}
+                        foregroundStyle={savedUsd > 0 ? SystemTint.good : SystemTint.accent}
+                      />
                       <Text font={9.5} fontWeight="medium" foregroundStyle="secondaryLabel" lineLimit={1}>
-                        消耗 Token
+                        {`${friendlyPeriodLabel(snapshot.period)}费用`}
                       </Text>
                     </HStack>
                     <Text
@@ -271,12 +275,22 @@ export function OverviewTab(props: {
                       lineLimit={1}
                       minScaleFactor={0.78}
                       contentTransition={roll ? "numericText" : undefined}
-                      animation={roll ? { animation: roll, value: totalTokensText } : undefined}
+                      animation={roll ? { animation: roll, value: spendText } : undefined}
                     >
-                      {totalTokensText}
+                      {spendText}
                     </Text>
-                    <Text font={9} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
-                      {`出 ${formatTokensCompact(usage.output || 0)}`}
+                    <Text
+                      font={9}
+                      fontWeight={savedUsd > 0 ? "semibold" : "regular"}
+                      foregroundStyle={savedUsd > 0 ? SystemTint.good : "secondaryLabel"}
+                      monospacedDigit={true}
+                      lineLimit={1}
+                    >
+                      {savedUsd > 0
+                        ? `已省 ${formatMoney(savedUsd, settings.currency, fxRate)}${savedPct > 0 ? `·${savedPct}%` : ""}`
+                        : usage.calls > 0
+                          ? `均 ${formatMoney(usage.cost / usage.calls, settings.currency, fxRate)}`
+                          : "暂无消费"}
                     </Text>
                   </VStack>
 
