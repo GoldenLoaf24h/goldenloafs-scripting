@@ -151,7 +151,7 @@ export function OverviewTab(props: {
                   {`效能 ${intel.total} · ${intel.grade}`}
                 </Text>
                 <Text font={Type.micro} foregroundStyle="secondaryLabel" monospacedDigit={true}>
-                  {snapshot.isDemo ? "演示" : formatClockHHMM(fetchedAt)}
+                  {snapshot.isDemo ? "演示" : snapshot.detailsPending ? "同步中" : formatClockHHMM(fetchedAt)}
                 </Text>
               </HStack>
             </HStack>
@@ -480,7 +480,7 @@ export function OverviewTab(props: {
           <VStack {...insetListRowProps()}>
             <SurfaceCard spacing={8} padding={12}>
               <ScrollView axes="horizontal" scrollIndicator="hidden" frame={{ height: PLOT_HEIGHT + 56 }}>
-                <LazyHStack alignment="bottom" spacing={6}>
+                <LazyHStack alignment="bottom" spacing={6} animation={Motion.heroSpring() ? { animation: Motion.heroSpring()!, value: `${settings.quotaSortMode}:${settings.period}` } : undefined}>
                   {realQuotas.map((quota, idx) => {
                     const pct = Math.round(quota.primaryWindow.remainingPercent)
                     const barColor = remainingQuotaColor(pct, quota.isExhausted)

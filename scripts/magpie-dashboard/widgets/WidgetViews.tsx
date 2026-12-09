@@ -1,17 +1,18 @@
 import {
   AccessoryWidgetBackground,
   Button,
+  Capsule,
   Circle,
   Gauge,
   HStack,
   Image,
-  ProgressView,
   RoundedRectangle,
   Spacer,
   Text,
   VStack,
   Widget,
   ZStack,
+  type Color,
   type DynamicShapeStyle,
 } from "scripting"
 import { RefreshMagpieWidgetIntent } from "../app_intents"
@@ -20,6 +21,7 @@ import {
   formatClockHHMM,
   formatCount,
   formatCountdownShort,
+  formatLatency,
   formatMoney,
   subscriptionStatus,
 } from "../utils/format"
@@ -64,9 +66,14 @@ function RefreshChip({ payload }: { payload: WidgetSnapshotPayload }) {
   const label = payload.isRefreshing ? "刷新中" : formatClockHHMM(payload.fetchedAt)
   return (
     <Button intent={RefreshMagpieWidgetIntent(undefined)} buttonStyle="plain" fixedSize={{ horizontal: true, vertical: false }}>
-      <HStack spacing={3} alignment="center">
-        <Image systemName="arrow.clockwise" font={9.5} foregroundStyle="secondaryLabel" />
-        <Text font={10} fontWeight="medium" foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+      <HStack
+        spacing={3}
+        alignment="center"
+        padding={{ horizontal: 6, vertical: 2 }}
+        background={<Capsule fill={SystemTint.badgeBg} />}
+      >
+        <Image systemName="arrow.clockwise" font={9} foregroundStyle="secondaryLabel" />
+        <Text font={9.5} fontWeight="medium" foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
           {label}
         </Text>
       </HStack>
@@ -74,25 +81,55 @@ function RefreshChip({ payload }: { payload: WidgetSnapshotPayload }) {
   )
 }
 
-function MiniPulseBars({ series, height = 28 }: { series: Array<{ label: string; calls: number }>; height?: number }) {
-  const slice = series.slice(-12)
-  const padded =
-    slice.length < 12
-      ? [...Array.from({ length: 12 - slice.length }, (_, i) => ({ label: `p-${i}`, calls: 0 })), ...slice]
-      : slice
-  const maxVal = Math.max(1, ...padded.map((b) => Number(b.calls || 0)))
+function WidgetQuotaBar({ fraction, color, height = 4.5 }: { fraction: number; color: Color; height?: number }) {
+  const clamped = Math.min(1, Math.max(0.04, Number.isFinite(fraction) ? fraction : 0))
   return (
-    <HStack alignment="bottom" spacing={3.5} frame={{ maxWidth: "infinity", height }}>
+    <ZStack alignment="leading" frame={{ maxWidth: "infinity", height }}>
+      <Capsule fill={SystemTint.track} frame={{ maxWidth: "infinity", height }} />
+      <Capsule
+        fill={color}
+        frame={{ maxWidth: "infinity", height }}
+        scaleEffect={{ x: clamped, y: 1, anchor: "leading" }}
+      />
+    </ZStack>
+  )
+}
+
+function SmartMiniPulseBars({
+  series,
+  height = 22,
+  barCount = 10,
+  positive = false,
+}: {
+  series: Array<{ label: string; calls: number }>
+  height?: number
+  barCount?: number
+  positive?: boolean
+}) {
+  const nonEmpty = series.filter((b) => Number(b.calls || 0) > 0)
+  const base = nonEmpty.length >= 4 ? series.slice(-barCount) : series.slice(-barCount)
+  const padded =
+    base.length < barCount
+      ? [...Array.from({ length: barCount - base.length }, (_, i) => ({ label: `p-${i}`, calls: 0 })), ...base]
+      : base
+  const maxVal = Math.max(1, ...padded.map((b) => Number(b.calls || 0)))
+  const peakColor = positive ? SystemTint.good : SystemTint.accent
+
+  return (
+    <HStack alignment="bottom" spacing={3} frame={{ maxWidth: "infinity", height }}>
       {padded.map((b, idx) => {
-        const ratio = Number(b.calls || 0) / maxVal
-        const h = Math.max(4, Math.round(ratio * height))
-        const isPeak = ratio >= 0.72
+        const val = Number(b.calls || 0)
+        const ratio = val / maxVal
+        const h = val <= 0 ? 3.5 : Math.max(6, Math.round(ratio * height))
+        const isPeak = val > 0 && ratio >= 0.68
+        const isActive = val > 0
         return (
           <RoundedRectangle
             key={`${b.label}-${idx}`}
-            cornerRadius={2.5}
+            cornerRadius={2}
             style="continuous"
-            fill={isPeak ? SystemTint.accent : SystemTint.badgeBg}
+            fill={isPeak ? peakColor : isActive ? SystemTint.accent : SystemTint.track}
+            opacity={isPeak ? 1 : isActive ? 0.48 : 0.45}
             frame={{ maxWidth: "infinity", height: h }}
             widgetAccentable={isPeak}
           />
@@ -108,24 +145,24 @@ function QuotaLine({ quota }: { quota: NormalizedQuotaCard }) {
   const color = quotaHealthColor(pct, quota.isExhausted)
   const cd = quota.hasRealWindows ? formatCountdownShort(win.resetSecs, win.resetsAt) : ""
   return (
-    <VStack spacing={3} frame={{ maxWidth: "infinity" }}>
+    <VStack spacing={3.5} frame={{ maxWidth: "infinity" }}>
       <HStack spacing={6} alignment="center" frame={{ maxWidth: "infinity" }}>
-        <ProviderIcon id={quota.provider} icon={quota.icon} name={quota.name} size={18} />
-        <Text font={12} fontWeight="semibold" lineLimit={1}>
+        <ProviderIcon id={quota.provider} icon={quota.icon} name={quota.name} size={17} />
+        <Text font={11.5} fontWeight="semibold" lineLimit={1}>
           {quota.name}
         </Text>
         <Spacer />
         {cd ? (
-          <Text font={10} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+          <Text font={9.5} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
             {cd}
           </Text>
         ) : null}
-        <Text font={12} fontWeight="bold" fontDesign="rounded" foregroundStyle={color} monospacedDigit={true} lineLimit={1} widgetAccentable={true}>
+        <Text font={11.5} fontWeight="bold" fontDesign="rounded" foregroundStyle={color} monospacedDigit={true} lineLimit={1} widgetAccentable={true}>
           {quota.hasRealWindows ? `${pct}%` : quota.balanceText || quota.plan || "—"}
         </Text>
       </HStack>
       {quota.hasRealWindows ? (
-        <ProgressView value={Math.min(1, Math.max(0, win.remainingPercent / 100))} total={1} progressViewStyle="linear" tint={color} />
+        <WidgetQuotaBar fraction={win.remainingPercent / 100} color={color} height={4} />
       ) : null}
     </VStack>
   )
@@ -139,54 +176,99 @@ function SmallWidget({ payload }: { payload: WidgetSnapshotPayload }) {
   if (showQuota && top) {
     const pct = Math.round(top.primaryWindow.remainingPercent)
     const color = quotaHealthColor(pct, top.isExhausted)
+    const cd = top.hasRealWindows
+      ? formatCountdownShort(top.primaryWindow.resetSecs, top.primaryWindow.resetsAt) || top.primaryWindow.displayName
+      : subscriptionStatus(top.until)
+
     return (
-      <VStack alignment="leading" spacing={8} padding={14} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
+      <VStack alignment="leading" spacing={6} padding={13} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
         <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-          <ProviderIcon id={top.provider} icon={top.icon} name={top.name} size={22} />
+          <ProviderIcon id={top.provider} icon={top.icon} name={top.name} size={20} />
           <Spacer />
           <RefreshChip payload={payload} />
         </HStack>
-        <Spacer minLength={0} />
-        <Text font={12} fontWeight="semibold" foregroundStyle="secondaryLabel" lineLimit={1}>
-          {top.name}
-        </Text>
-        <Text font={28} fontWeight="bold" fontDesign="rounded" foregroundStyle={color} monospacedDigit={true} lineLimit={1} widgetAccentable={true}>
-          {top.hasRealWindows ? `${pct}%` : top.balanceText || top.plan || "—"}
-        </Text>
+        <VStack alignment="leading" spacing={2}>
+          <Text font={11.5} fontWeight="semibold" foregroundStyle="secondaryLabel" lineLimit={1}>
+            {top.name}
+          </Text>
+          <Text font={27} fontWeight="bold" fontDesign="rounded" foregroundStyle={color} monospacedDigit={true} lineLimit={1} widgetAccentable={true}>
+            {top.hasRealWindows ? `${pct}%` : top.balanceText || top.plan || "—"}
+          </Text>
+        </VStack>
         {top.hasRealWindows ? (
-          <ProgressView value={Math.min(1, Math.max(0, pct / 100))} total={1} progressViewStyle="linear" tint={color} />
+          <WidgetQuotaBar fraction={pct / 100} color={color} height={5} />
         ) : null}
-        <Text font={10.5} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
-          {top.hasRealWindows ? formatCountdownShort(top.primaryWindow.resetSecs, top.primaryWindow.resetsAt) || top.primaryWindow.displayName : subscriptionStatus(top.until)}
-        </Text>
+        <Spacer minLength={0} />
+        <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+          <Text font={9.5} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+            {cd}
+          </Text>
+          <Spacer />
+          <Text font={9.5} fontWeight="semibold" foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+            {formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)}
+          </Text>
+        </HStack>
       </VStack>
     )
   }
 
+  const cachePct = Math.round(payload.todayCacheRatio * 100)
+  const topReal = payload.quotas.find((q) => q.hasRealWindows) ?? top
+  const topPct = topReal?.hasRealWindows ? Math.round(topReal.primaryWindow.remainingPercent) : null
+  const topColor = topReal && topPct !== null ? quotaHealthColor(topPct, topReal.isExhausted) : SystemTint.accent
+
   return (
-    <VStack alignment="leading" spacing={6} padding={14} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
-      <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-        <Circle fill={payload.gatewayPaused ? SystemTint.warn : SystemTint.good} frame={{ width: 7, height: 7 }} />
-        <Text font={11.5} fontWeight="semibold" foregroundStyle="secondaryLabel" lineLimit={1}>
-          Magpie
+    <VStack alignment="leading" spacing={5} padding={13} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
+      <HStack alignment="center" spacing={4} frame={{ maxWidth: "infinity" }}>
+        <Circle fill={payload.gatewayPaused ? SystemTint.warn : SystemTint.good} frame={{ width: 6.5, height: 6.5 }} />
+        <Text font={11} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
+          {payload.activeRequests > 0 ? `${payload.activeRequests} 并发` : "Magpie"}
         </Text>
         <Spacer />
         <RefreshChip payload={payload} />
       </HStack>
+
+      <VStack alignment="leading" spacing={2}>
+        <Text font={10} foregroundStyle="secondaryLabel" lineLimit={1}>
+          今日实花
+        </Text>
+        <Text font={24} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} lineLimit={1} minScaleFactor={0.72} widgetAccentable={true}>
+          {formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)}
+        </Text>
+        {payload.todaySavedUsd > 0 ? (
+          <HStack
+            spacing={3}
+            alignment="center"
+            padding={{ horizontal: 6, vertical: 2 }}
+            background={<Capsule fill={SystemTint.good} opacity={0.14} />}
+          >
+            <Image systemName="sparkles" font={8.5} foregroundStyle={SystemTint.good} />
+            <Text font={10} fontWeight="semibold" foregroundStyle={SystemTint.good} monospacedDigit={true} lineLimit={1}>
+              {`已省 ${formatMoney(payload.todaySavedUsd, payload.currency, payload.fxRate)}`}
+            </Text>
+          </HStack>
+        ) : (
+          <Text font={10.5} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+            {`${formatCount(payload.todayCalls)} 次调用 · 缓存 ${cachePct}%`}
+          </Text>
+        )}
+      </VStack>
+
       <Spacer minLength={0} />
-      <Text font={25} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} lineLimit={1} minScaleFactor={0.75} widgetAccentable={true}>
-        {formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)}
-      </Text>
-      {payload.todaySavedUsd > 0 ? (
-        <Text font={11} fontWeight="semibold" foregroundStyle={SystemTint.good} monospacedDigit={true} lineLimit={1}>
-          {`已省 ${formatMoney(payload.todaySavedUsd, payload.currency, payload.fxRate)}`}
+
+      <SmartMiniPulseBars series={payload.todaySeries} height={20} barCount={10} positive={payload.todaySavedUsd > 0} />
+
+      <HStack alignment="center" spacing={4} frame={{ maxWidth: "infinity" }}>
+        <Text font={9.5} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+          {`${formatCount(payload.todayCalls)}次 · 缓存${cachePct}%`}
         </Text>
-      ) : (
-        <Text font={11} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
-          {`${formatCount(payload.todayCalls)} 次调用`}
-        </Text>
-      )}
-      <MiniPulseBars series={payload.todaySeries} height={24} />
+        <Spacer />
+        {topReal && topPct !== null ? (
+          <Text font={9.5} fontWeight="bold" fontDesign="rounded" foregroundStyle={topColor} monospacedDigit={true} lineLimit={1}>
+            {`${topPct}%`}
+          </Text>
+        ) : null}
+      </HStack>
     </VStack>
   )
 }
@@ -194,32 +276,50 @@ function SmallWidget({ payload }: { payload: WidgetSnapshotPayload }) {
 function MediumWidget({ payload }: { payload: WidgetSnapshotPayload }) {
   const { filters } = parseWidgetMode()
   const items = pickQuotas(payload.quotas, filters, 3)
+  const cachePct = Math.round(payload.todayCacheRatio * 100)
 
   return (
-    <HStack spacing={14} padding={14} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
-      <VStack alignment="leading" spacing={6} frame={{ width: 122, maxHeight: "infinity", alignment: "topLeading" }}>
-        <HStack spacing={5} alignment="center">
-          <Circle fill={payload.gatewayPaused ? SystemTint.warn : SystemTint.good} frame={{ width: 7, height: 7 }} />
-          <Text font={12} fontWeight="semibold" foregroundStyle="secondaryLabel">
-            今日实花
+    <HStack spacing={13} padding={13} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+      <VStack alignment="leading" spacing={5} frame={{ width: 128, maxHeight: "infinity", alignment: "topLeading" }}>
+        <HStack spacing={5} alignment="center" frame={{ maxWidth: "infinity" }}>
+          <Circle fill={payload.gatewayPaused ? SystemTint.warn : SystemTint.good} frame={{ width: 6.5, height: 6.5 }} />
+          <Text font={11.5} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
+            {payload.activeRequests > 0 ? `${payload.activeRequests} 并发` : "今日实花"}
           </Text>
+          <Spacer />
         </HStack>
-        <Text font={24} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} lineLimit={1} minScaleFactor={0.72} widgetAccentable={true}>
+
+        <Text font={23} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} lineLimit={1} minScaleFactor={0.72} widgetAccentable={true}>
           {formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)}
         </Text>
+
         {payload.todaySavedUsd > 0 ? (
-          <Text font={11} fontWeight="semibold" foregroundStyle={SystemTint.good} monospacedDigit={true} lineLimit={1}>
-            {`已省 ${formatMoney(payload.todaySavedUsd, payload.currency, payload.fxRate)}`}
-          </Text>
+          <HStack
+            spacing={3}
+            alignment="center"
+            padding={{ horizontal: 6, vertical: 2 }}
+            background={<Capsule fill={SystemTint.good} opacity={0.14} />}
+          >
+            <Image systemName="sparkles" font={8.5} foregroundStyle={SystemTint.good} />
+            <Text font={10} fontWeight="semibold" foregroundStyle={SystemTint.good} monospacedDigit={true} lineLimit={1}>
+              {`已省 ${formatMoney(payload.todaySavedUsd, payload.currency, payload.fxRate)}`}
+            </Text>
+          </HStack>
         ) : null}
+
+        <SmartMiniPulseBars series={payload.todaySeries} height={18} barCount={9} positive={payload.todaySavedUsd > 0} />
+
         <Spacer minLength={0} />
-        <Text font={10.5} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
-          {`${formatCount(payload.todayCalls)} 次 · 缓存 ${Math.round(payload.todayCacheRatio * 100)}%`}
-        </Text>
-        <RefreshChip payload={payload} />
+        <HStack alignment="center" spacing={4} frame={{ maxWidth: "infinity" }}>
+          <Text font={9.5} foregroundStyle="secondaryLabel" monospacedDigit={true} lineLimit={1}>
+            {`${formatCount(payload.todayCalls)}次 · ${cachePct}%`}
+          </Text>
+          <Spacer />
+          <RefreshChip payload={payload} />
+        </HStack>
       </VStack>
 
-      <VStack alignment="leading" spacing={8} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
+      <VStack alignment="leading" spacing={7} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
         {items.length > 0 ? (
           items.map((q) => <QuotaLine key={q.key} quota={q} />)
         ) : (
@@ -233,38 +333,50 @@ function MediumWidget({ payload }: { payload: WidgetSnapshotPayload }) {
 function LargeWidget({ payload }: { payload: WidgetSnapshotPayload }) {
   const { filters } = parseWidgetMode()
   const items = pickQuotas(payload.quotas, filters, 5)
+  const cachePct = Math.round(payload.todayCacheRatio * 100)
 
   return (
-    <VStack alignment="leading" spacing={10} padding={15} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
+    <VStack alignment="leading" spacing={9} padding={14} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
       <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
         <HStack spacing={6} alignment="center">
           <Circle fill={payload.gatewayPaused ? SystemTint.warn : SystemTint.good} frame={{ width: 7, height: 7 }} />
           <Text font={13} fontWeight="semibold">
             Magpie 看板
           </Text>
+          {payload.cooldownCount > 0 ? (
+            <Text
+              font={9.5}
+              fontWeight="semibold"
+              foregroundStyle={SystemTint.warn}
+              padding={{ horizontal: 6, vertical: 2 }}
+              background={<Capsule fill={SystemTint.warn} opacity={0.14} />}
+            >
+              {`${payload.cooldownCount} 冷却`}
+            </Text>
+          ) : null}
         </HStack>
         <Spacer />
         <RefreshChip payload={payload} />
       </HStack>
 
       <HStack alignment="bottom" spacing={12} frame={{ maxWidth: "infinity" }}>
-        <VStack alignment="leading" spacing={2}>
-          <Text font={28} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} lineLimit={1} widgetAccentable={true}>
+        <VStack alignment="leading" spacing={3}>
+          <Text font={27} fontWeight="bold" fontDesign="rounded" monospacedDigit={true} lineLimit={1} widgetAccentable={true}>
             {formatMoney(payload.todayCostUsd, payload.currency, payload.fxRate)}
           </Text>
-          <Text font={11} foregroundStyle={payload.todaySavedUsd > 0 ? SystemTint.good : "secondaryLabel"} monospacedDigit={true}>
+          <Text font={10.5} foregroundStyle={payload.todaySavedUsd > 0 ? SystemTint.good : "secondaryLabel"} monospacedDigit={true}>
             {payload.todaySavedUsd > 0
-              ? `路由已省 ${formatMoney(payload.todaySavedUsd, payload.currency, payload.fxRate)} · ${formatCount(payload.todayCalls)} 次`
-              : `${formatCount(payload.todayCalls)} 次调用 · 缓存 ${Math.round(payload.todayCacheRatio * 100)}%`}
+              ? `已省 ${formatMoney(payload.todaySavedUsd, payload.currency, payload.fxRate)} · 缓存 ${cachePct}%`
+              : `${formatCount(payload.todayCalls)} 次 · 缓存 ${cachePct}% · ${formatLatency(payload.todayAvgTtftMs)}`}
           </Text>
         </VStack>
         <Spacer />
-        <VStack frame={{ width: 110 }}>
-          <MiniPulseBars series={payload.todaySeries} height={32} />
+        <VStack frame={{ width: 112 }}>
+          <SmartMiniPulseBars series={payload.todaySeries} height={30} barCount={12} positive={payload.todaySavedUsd > 0} />
         </VStack>
       </HStack>
 
-      <VStack spacing={9} padding={{ top: 4 }} frame={{ maxWidth: "infinity" }}>
+      <VStack spacing={8} padding={{ top: 4 }} frame={{ maxWidth: "infinity" }}>
         {items.map((q) => (
           <QuotaLine key={q.key} quota={q} />
         ))}

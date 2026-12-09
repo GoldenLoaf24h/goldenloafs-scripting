@@ -525,3 +525,80 @@ export function InlineBanner(props: {
     </HStack>
   )
 }
+
+/**
+ * Breathing skeleton placeholder during cold start so initial load feels fluid and native.
+ */
+export function DashboardSkeletonView() {
+  const [pulse, setPulse] = useState(false)
+  const shouldAnimate = !isReducedMotion()
+
+  useEffect(() => {
+    if (!shouldAnimate) return
+    setPulse(true)
+    const timer = setInterval(() => setPulse((p) => !p), 950)
+    return () => clearInterval(timer)
+  }, [shouldAnimate])
+
+  const opacity = shouldAnimate ? (pulse ? 0.45 : 0.85) : 0.65
+  const anim = shouldAnimate ? Motion.energyPulse() : undefined
+  const blockStyle = {
+    fill: SystemTint.badgeBg,
+    opacity,
+    animation: anim ? { animation: anim, value: pulse } : undefined,
+  }
+
+  return (
+    <VStack spacing={12} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity" }}>
+      <VStack
+        alignment="leading"
+        spacing={10}
+        padding={16}
+        frame={{ maxWidth: "infinity", alignment: "leading" }}
+        background={<RoundedRectangle cornerRadius={Radius.card} style="continuous" fill={SystemTint.surface} />}
+      >
+        <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
+          <Capsule {...blockStyle} frame={{ width: 82, height: 14 }} />
+          <Spacer />
+          <Capsule {...blockStyle} frame={{ width: 64, height: 14 }} />
+        </HStack>
+        <RoundedRectangle cornerRadius={8} style="continuous" {...blockStyle} frame={{ width: 140, height: 34 }} />
+        <Capsule {...blockStyle} frame={{ width: 190, height: 16 }} />
+      </VStack>
+
+      <HStack spacing={10} frame={{ maxWidth: "infinity" }}>
+        {[0, 1].map((idx) => (
+          <VStack
+            key={idx}
+            alignment="leading"
+            spacing={8}
+            padding={14}
+            frame={{ maxWidth: "infinity", alignment: "leading" }}
+            background={<RoundedRectangle cornerRadius={Radius.card} style="continuous" fill={SystemTint.surface} />}
+          >
+            <Capsule {...blockStyle} frame={{ width: 68, height: 12 }} />
+            <RoundedRectangle cornerRadius={6} style="continuous" {...blockStyle} frame={{ width: 78, height: 22 }} />
+            <Capsule {...blockStyle} frame={{ width: 92, height: 10 }} />
+          </VStack>
+        ))}
+      </HStack>
+
+      <HStack spacing={10} frame={{ maxWidth: "infinity" }}>
+        {[0, 1].map((idx) => (
+          <VStack
+            key={idx}
+            alignment="leading"
+            spacing={8}
+            padding={14}
+            frame={{ maxWidth: "infinity", alignment: "leading" }}
+            background={<RoundedRectangle cornerRadius={Radius.card} style="continuous" fill={SystemTint.surface} />}
+          >
+            <Capsule {...blockStyle} frame={{ width: 68, height: 12 }} />
+            <RoundedRectangle cornerRadius={6} style="continuous" {...blockStyle} frame={{ width: 78, height: 22 }} />
+            <Capsule {...blockStyle} frame={{ width: 92, height: 10 }} />
+          </VStack>
+        ))}
+      </HStack>
+    </VStack>
+  )
+}
