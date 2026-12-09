@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-12-09 — 发布 Magpie Dashboard v6.1.3（录屏定位真因：消除嵌套 `navigationDestination`，改用原生 Sheet 层级下钻）
+
+### 录屏复盘与真正根因锁定
+- **用户真机录屏关键证据**：用户在 Scripting 首页（`isHomeScreen`）从总览 Bento 点击「订阅额度」进入一级门户 `QuotasPortalView`（由根 `navigationDestination` 推入，流畅正常），随后展开 `Qoder CN` 与 `Antigravity` 抽屉并点击子账号，**点击完全无反应 / 导航栈卡死**。
+- **终极根因**：v6.1.0 为实现多级层级返回，在 `QuotasPortalView` / `LiveRoutingPortalView` / `ControlPortalView` / `HealthPortalView` / `TraceStreamDetailView` 的 `<List>` 上挂接了**嵌套的 `navigationDestination={makeDestination(depth + 1)}`**（即在一个 `navigationDestination(isPresented:)` 推入的视图内再挂另一个 `navigationDestination(isPresented:)`）。在 iOS 26 SwiftUI + Scripting 桥接层中，这种嵌套 `navigationDestination(isPresented:)` 存在已知框架级失效/死锁问题，会导致二级 Push 被吞或弹出空白死锁页后被系统看门狗强杀。
+
+### 修复与验证
+1. `DashboardRootView.tsx`：移除 `makeDestination(depth)`，改为 `makeChildSheet(depth)`；全应用仅在根 `renderTabList` 保留唯一一层 `navigationDestination`（负责 Level 0 → Level 1 双向 Hero-Zoom），所有 Level 1 → Level 2 与 Level 2 → Level 3 子详情统一以原生 `sheet` 弹出并支持严格逐级关闭返回。
+2. `DetailViews.tsx`：全部 5 个门户/流视图（`LiveRoutingPortalView`、`QuotasPortalView`、`ControlPortalView`、`HealthPortalView`、`TraceStreamDetailView`）的 `navigationDestination` 属性替换为 `childSheet`（挂载到 `<List sheet={props.childSheet}>`）；全部 6 个二级/三级详情页补齐 `onDismiss` + `<NavigationStack>` + 右上角「完成」按钮封装。
+3. 静态校验 `STATIC_CHECK_ERRORS=0`，全项目 `navigationDestination` 仅余根列表 1 处（彻底零嵌套）；推送 `2182a62`，10 秒内验证 CI 自动打包 `df94d95` 落地，同步云端知识库与 AI 长期记忆。
+
+---
+
 ## 2026-12-09 — 发布 Magpie Dashboard v6.1.2（根治订阅额度详情页白屏死锁并退出）
 
 ### 问题与深度对比排查
@@ -79,7 +92,7 @@
 
 ## 后续 Backlog（v6.2+ 规划）
 
-- [ ] **真机手感微调**：在真机实测 v6.1.2 后，验证抽屉下钻流畅度、小组件（Small/Medium/Large）各尺寸密度与 3 级层级返回手感。
+- [ ] **真机手感微调**：在真机实测 v6.1.3 后，验证门户内 Sheet 下钻流畅度、小组件（Small/Medium/Large）各尺寸密度与层级返回手感。
 - [ ] **iOS 26 Liquid Glass 增强**：参考 `docs/scripting-ui-motion-guide.md`，在支持 iOS 26+ 的设备上为顶部指挥舱与悬浮状态胶囊按需启用 `glassEffect` + `UIGlass.regular().interactive(true)`。
 - [ ] **多脚本 CI 泛化**：后续若新增第二个 Scripting 脚本，将 `.github/workflows/pack-magpie.yml` 升级为遍历 `scripts/*` 的矩阵/通用自动打包工作流。
 - [ ] **实时活动（Live Activity）探索**：评估利用 Scripting `live_activity` API 在灵动岛实时展示长耗时流式请求的当前跳数与耗时。

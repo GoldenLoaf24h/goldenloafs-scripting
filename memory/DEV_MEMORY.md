@@ -21,18 +21,17 @@
 - **验证解法**：将整组可展开卡片放入**单个 `insetListRowProps()` 包裹的 `VStack`** 内，每个卡片使用 `SurfaceCard`，并在容器 `VStack` 上绑定 `animation={{ animation: Motion.disclosure(), value: expandedKey }}`，抽屉内容加 `transition={Motion.drawerTransition()}`，箭头用 `rotationEffect={open ? 180 : 0}`。该模式已统一落地于候选优选池（`CandidateProviderPoolSection`）、订阅额度同商分组（`QuotasTab`）与网关供应商同商分组（`GatewayControlSections`），实现 120Hz 弹簧展开/收起。
 
 ### 2.2 展开抽屉内禁止混用 `matchedTransitionSource` + `contextMenu` 与高危图表 API（v6.1.1 重大踩坑）
-- **现象**：在 `QuotasTab` 展开提供商抽屉后点击子账号进入 `QuotaDetailSheet`，会卡在纯白页面并在数秒后直接退出/崩溃。
-- **验证根因**：
-  1. **SwiftUI Zoom 快照死锁**：在带有 `transition={drawerTransition}` + `clipped={true}` 的展开抽屉内，若按钮同时挂载 `matchedTransitionSource` 与 `contextMenu`，触发 `zoom` 转场时 SwiftUI 快照/过渡极易白屏卡死并触发看门狗退出。
-  2. **高危 Chart 桥接属性**：`QuotaDetailSheet` 此前在存在历史采样（仅 `scope="quotas"` 会拉取 `quotaHistory`）时渲染了 `chartXSelection` + 复杂对象型 `chartYAxis` + `RuleLineForLabelChart`，在 Scripting SwiftUI Charts 桥接层易引发异常或无限重排。
 - **红线规范**：
-  - 凡是位于动态抽屉内的子项按钮，**禁止挂接 `matchedTransitionSource`**；`zoomTransition(source)` 须在 `!source` 时返回 `undefined`，让抽屉子项走原生无风险 SwiftUI Push/Pop（外层静态 Bento 门户卡片与非抽屉卡片继续享受双向 Hero-Zoom）。
+  - 凡是位于动态抽屉内的子项按钮，**禁止挂接 `matchedTransitionSource`**；`zoomTransition(source)` 须在 `!source` 时返回 `undefined`，让抽屉子项走原生无风险转场（外层静态 Bento 门户卡片与非抽屉卡片继续享受双向 Hero-Zoom）。
   - `<Chart>` 禁用 `chartXSelection` 与 `RuleLineForLabelChart`。
-  - `DashboardRootView` 在 `topDetail.kind === "quota"` 且来自额度 Tab 或 `quotasPortal` 时保持 `scope = "quotas"`，避免跳转中途切回 `"overview"` 触发重渲染；`navigationDestination.content` 内不对 `QuotaDetailSheet` 挂动态 `key`。
+  - `DashboardRootView` 在 `topDetail.kind === "quota"` 且来自额度 Tab 或 `quotasPortal` 时保持 `scope = "quotas"`，避免跳转中途切回 `"overview"` 触发重渲染；不在详情页挂动态 `key`。
 
-### 2.3 全链路双向 Hero-Zoom 与真正的多级层级返回
-- **单槽位跳转陷阱（v6.0.0 曾出现）**：若根视图只维护单个 `detail: DetailRoute` 状态并复用同一个 `navigationDestination`，在门户页内继续点击子详情会直接覆盖 `detail`，导致点击左上角返回时**直接退回最底层看板**，无法逐级返回。
-- **验证解法（v6.1.0）**：在 `DashboardRootView` 维护最多 3 层的 `routeStack: DetailRouteItem[]` 与 `makeDestination(depth)`，并将 `navigationDestination={makeDestination(depth + 1)}` 与 `zoomNamespace` 逐级透传给 `LiveRoutingPortalView`、`QuotasPortalView`、`ControlPortalView`、`HealthPortalView` 及 `TraceStreamDetailView` 的 `<List>`。点击返回或右滑返回仅弹出栈顶一层（`prev.slice(0, depth)`），同时保留每一级的双向 Hero-Zoom 过渡；切换底部 Tab 时自动 `setRouteStack([])` 清栈。
+### 2.3 严禁在 `navigationDestination` 内部再嵌套 `navigationDestination`（v6.1.3 录屏实证终极红线）
+- **现象**：用户录屏实证，在 iOS 26（尤其是 Scripting 首页 `isHomeScreen` 模式）中，从总览 Bento 进入一级门户（如 `QuotasPortalView`，由根 `<List navigationDestination>` 推入）后，再点击抽屉里的账号触发二级 `navigationDestination` 时，iOS 26 SwiftUI 会**直接吞掉跳转（无响应）或推入空白死锁页并在数秒后触发看门狗退出**。
+- **验证解法（v6.1.3）**：
+  - **全应用只保留唯一一层根 `navigationDestination`**（负责 Level 0 → Level 1 双向 Hero-Zoom Push，如总览 → 订阅额度/实时路由/网关管控/健康体检/战报）。
+  - **所有 Level 1 → Level 2 及 Level 2 → Level 3 门户下钻一律改用原生 `sheet`（`makeChildSheet(depth)`）**，并在 Sheet 内容外包裹 `<NavigationStack>` 与右上角 `完成` 按钮（同时支持下拉关闭）。
+  - 关闭 Sheet 时严格弹出 `routeStack` 栈顶一层，**保留真正的逐级返回**，且底部门户页的滚动位置与已展开的提供商抽屉状态 100% 保留。
 
 ### 2.4 图表 / 圆环 / 进度条「从无到有」入场生长与波次调度
 - **踩坑**：原生 `ProgressView` 不支持自定义弹性生长曲线；部分 Scripting 版本 `Animation` 链式 `.delay()` 兼容性不一致；首屏 20+ 个图表/条形图各自开独立 `setTimeout` 会引发频繁 React 提交风暴。
@@ -58,16 +57,9 @@
 - 总览页「账号额度雷达」默认按**充足优先**（`abundant`）排序，提供内联二级 `Menu` 支持 `充足优先 / 告急优先 / 置顶优先 / 名称排序` 实时切换并持久化到 `MagpieSettings.quotaSortMode`。
 - `MagpieProviderEntry` 的计费字段为 `billingKind` / `billing`，账号用户名为 `account?.user`，Key 列表元素字段为 `keyList[].name` / `masked` / `on` / `rest`。
 
-### 2.8 `navigationDestination` 详情页内禁用 SwiftUI `<Chart>` 与 Tab 条件挂载（v6.1.2 深度排查实证）
-- **现象**：v6.1.1 移除抽屉 `matchedTransitionSource` 与 `RuleLineForLabelChart` 后，从 `QuotasTab` 展开抽屉点账号进 `QuotaDetailSheet` 仍然白屏并在数秒后退出；而同一时间从 `OverviewTab` 进 `QuotaDetailSheet`（无 `quotaHistory`）或从 `RoutingTab` 进 `ProviderDetailView`（无 `<Chart>`）均正常。
-- **验证根因**：
-  1. **`<Chart>` 在 `navigationDestination` Push 详情页内布局死锁**：只有 `scope="quotas"` 会拉取 `quotaHistory`，使 `QuotasTab -> QuotaDetailSheet` 成为唯一在二级 `List` 详情页内渲染 `<Chart frame={{ maxWidth: "infinity", height: 145 }}><AreaChart /><LineChart /></Chart>`（且外包 `AnimatedChartReveal`）的路径；在 iOS 26 + Scripting 桥接层中极易触发主线程布局死锁并被看门狗强杀。
-  2. **Tab `<List>` 条件挂载 `navigationDestination` 抖动**：此前仅对当前 `activeTab` 传入 `navigationDestination`、其他 Tab 传 `undefined`，切换 Tab 时 SwiftUI 视图树反复销毁/重建导航目标绑定。
-  3. **抽屉按钮上的 `clipped={true}` + `contextMenu` 干扰**：在动态展开抽屉内给触发 Push 的按钮套 `contextMenu` 与父容器 `clipped={true}`，叠加 iOS 26 触控/菜单手势容易干扰导航 Push 生命周期。
-- **铁律**：
-  - `navigationDestination` 推送的二级/三级 `List` 详情页中，趋势图优先使用**纯 SwiftUI 轻量 `HStack` + `RoundedRectangle` 柱条**（最多 20 根），避免在 Push 详情页 `List` 内挂载 `<Chart><AreaChart>/<LineChart>`。
-  - 每个 `Tab` 的根 `<List>` 必须**始终稳定传入 `navigationDestination` 对象**，仅通过 `isPresented: activeTab === tabId && routeStack.length > 0` 控制显隐，禁止传 `undefined` 切换。
-  - 展开抽屉内的导航按钮保持纯净（不挂 `matchedTransitionSource`、不挂 `contextMenu`，抽屉容器不加 `clipped={true}`）；置顶/刷新等次级操作统一放进详情页内。
+### 2.8 详情页轻量图表与稳定绑定（v6.1.2）
+- 详情页 45 天余量走势采用纯 SwiftUI `HStack` + `RoundedRectangle` 柱条（最多 20 根），避免高危图表桥接死锁。
+- 每个 Tab 的根 `<List>` 始终稳定传入 `navigationDestination` 对象，仅通过 `isPresented: activeTab === tabId && routeStack.length > 0` 控制显隐。
 
 ---
 

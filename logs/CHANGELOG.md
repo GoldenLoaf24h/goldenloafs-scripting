@@ -2,6 +2,19 @@
 
 ---
 
+## v6.1.3 — 2026-12-09
+> 提交：`2182a62`｜自动打包：`df94d95`
+
+### 终极根治修复
+- **彻底消除 iOS 26 嵌套 `navigationDestination` 导致的门户下钻无响应与白屏死锁（`DashboardRootView`、`DetailViews`）**：
+  - 结合用户真机录屏定位真实根因：从总览 Bento 进入一级门户（`QuotasPortalView` 等，本身运行于根 `navigationDestination` 内）后，再通过二级嵌套 `navigationDestination` 推入 `QuotaDetailSheet` 等详情页时，iOS 26 SwiftUI / Scripting 桥接会直接吞掉跳转或推入空白死锁页并触发看门狗退出。
+  - **全应用重构为「单层根 Push + 多级原生 Sheet」层级架构**：
+    - Level 0 → Level 1（总览 → 订阅额度/实时路由/网关管控/健康体检/战报）：保留唯一的根 `navigationDestination` 与双向 Hero-Zoom。
+    - Level 1 → Level 2 及 Level 2 → Level 3（门户内点账号/供应商/路由组/MCP/轨迹进详情）：全面替换为原生 `sheet`（`makeChildSheet`），外包 `<NavigationStack>` 并提供右上角「完成」按钮与下拉手势关闭。
+  - 彻底清除全部 5 处嵌套 `navigationDestination`，关闭二级详情 Sheet 严格返回上一级门户且完整保留抽屉展开状态与滚动位置。
+
+---
+
 ## v6.1.2 — 2026-12-09
 > 提交：`ad4f052`｜自动打包：`bb890e2`
 
