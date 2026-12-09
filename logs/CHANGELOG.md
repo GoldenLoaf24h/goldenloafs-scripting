@@ -2,6 +2,19 @@
 
 ---
 
+## v6.1.0 — 2026-12-09
+> 提交：`2f71669`（Batch 1/3）、`ebc9f60`（Batch 2/3）、`6257287`（Batch 3/3）｜自动打包：`0d7c795`
+
+### 核心修复与升级
+- **真正的多级层级返回栈（`DashboardRootView`、`DetailViews`）**：将单槽位 `detail` 状态重构为最多 3 层的 `routeStack` 导航栈，逐级传递 `navigationDestination` 与 `zoomNamespace` 给 `LiveRoutingPortalView`、`QuotasPortalView`、`ControlPortalView`、`HealthPortalView` 与 `TraceStreamDetailView`。从二级/三级详情页点击左上角返回或右滑返回时严格逐级弹回上一页，不再直接退回最底层看板。
+- **三端桌面小组件布局重构（`widgets/WidgetViews.tsx`）**：
+  - 修复 `SmallWidget` 中部大面积留白与脉冲条稀疏发灰问题：改为四段紧凑结构（顶栏并发/状态 + 今日实花与 `sparkles` 省钱胶囊 + `SmartMiniPulseBars` 活跃脉冲条 + 底部调用/缓存/首账号余量）。
+  - `MediumWidget` 左侧补齐脉冲柱图与精简状态栏；`MediumWidget` 与 `LargeWidget` 统一将原生 `ProgressView` 替换为 4pt/4.5pt 定制 `WidgetQuotaBar`。
+- **冷启动呼吸骨架屏与交互细节（`Primitives`、`OverviewTab`）**：新增 `DashboardSkeletonView` 呼吸骨架屏替代裸 `ProgressView`；总览 Hero 头部新增 `detailsPending` 同步状态提示；额度雷达切换排序或周期时绑定弹簧重排动画。
+- **全 Bento 门户 0ms 交错后台预热**：总览稳定后按 `220ms` / `480ms` / `740ms` 交错静默预热 `trace`、`control`、`health` 缓存，配合 `minExpiry` O(1) 快路径实现全门户 0ms 秒开。
+
+---
+
 ## v6.0.0 — 2026-12-09
 > 提交：`4972f41`（Batch 1/3）、`34871c3`（Batch 2/3）、`5417865`（Batch 3/3）｜自动打包：`c8e130b`
 
@@ -13,39 +26,28 @@
   - `RoutingTab` 抽离可复用的 `GatewayControlSections` 并新增 `groupProvidersByVendor`，供应商按厂商归类为 120Hz 可展开卡片，展开后点击账号进入全新 `ProviderDetailView`（展示计费模式、Base URL、Key 池状态与实时切换/冷却信息）。
 - **全量 API 深度挖掘与创新可视化看板**：
   - 总览 Hero 头部新增实时带宽遥测胶囊（`traffic.requests`、`↑up ↓down`）。
-  - `AnalyticsDetailView` 新增 **Token 构成光谱（`AnimatedSpectrumBar`）**（输入 / 输出 / 缓存读取 / 缓存写入比例动画条）、**每日省钱趋势柱图（`BarChart`，基于 `saved.days`）** 与 **28 天活跃度热力图（`ActivityHeatmapGrid`，基于 `/api/heatmap`）**。
+  - `AnalyticsDetailView` 新增 **Token 构成光谱（`AnimatedSpectrumBar`）**、**每日省钱趋势柱图（`BarChart`，基于 `saved.days`）** 与 **28 天活跃度热力图（`ActivityHeatmapGrid`，基于 `/api/heatmap`）**。
 - **200%+ 深度性能优化**：
   - `utils/motion.ts` 新增 `scheduleReveal` 40ms 量化波次调度器，合并同屏 20+ 图表/进度条/热力图入场定时器，将桥接提交风暴降低 5×–8×。
-  - `services/snapshot.ts` 为 `DashboardReader.read()` 引入基于 `minExpiry` 的 **O(1) 零分配全热缓存快路径**，且 `peek()` 改为直接命中 `lastScopeSnapshot`，彻底消除重复快照拼装开销。
+  - `services/snapshot.ts` 为 `DashboardReader.read()` 引入基于 `minExpiry` 的 **O(1) 零分配全热缓存快路径**，且 `peek()` 改为直接命中 `lastScopeSnapshot`。
 
 ---
 
 ## v5.0.0 — 2026-12-09
 > 提交：`9aa3732`（Batch 1/2）、`74c8579`（Batch 2/2）｜自动打包：`c30bea8`
 
-### 新增与重构
-- **双向 Hero-Zoom 实时路由指挥舱**：新增 `LiveRoutingPortalView` 与 `liveRouting` 导航路由，从总览「实时路由」磁贴与异常横幅点击均具备完整双向缩放推入与弹回动画。
-- **120Hz 丝滑供应商优选池**：将 `CandidateProviderPoolSection` 重构为单 `VStack` 容器内的 `SurfaceCard` 栈，彻底消除 `List` 单元格高度跳变；加入 `Motion.drawerTransition()`、`clipped()` 与箭头 `rotationEffect` 旋转动画。
-- **4 维算法效能评分引擎（`utils/scoring.ts`）**：
-  - `computeGatewayIntelligence`：基于实时遥测加权计算 0–100 网关效能指数与 `S`/`A+`/`A`/`B`/`C` 评级（`链路稳定` 30% / `省费缓存` 30% / `响应速率` 20% / `额度续航` 20%）。
-  - `computeProviderAffinity`：为每个合并供应商组实时计算 0–100 路由亲和度评分（`优选 XX`）。
-- **全量图表/圆环/柱状图从无到有生长动效**：重构 `ProgressRing`、`QuotaProgressBar`（GPU 合成双层 `Capsule`），新增 `AnimatedBarColumn` 与 `AnimatedChartReveal`，统一采用 `Motion.chartGrow()` 曲线与交错延迟。
-- **单时钟光纤拓扑流**：将 `LiveRouteTopologyFlow` 原本 4 个定时器收口为 1 个 3 相位脉冲（三粒子光束 + 双层雷达枢纽脉冲 + 激活目标框光晕，空闲零唤醒）。
-- **性能开销降半 & 2× 响应提速**：`DashboardReader` 新增 O(1) 同步 `peek()` SWR 首帧、并发请求去重、结构签名引用短路（零无效重绘）、重型元数据长 TTL（90s–180s）、自适应轮询（流式 2s / 空闲 3.5s）与总览 420ms 静默预取 `trace`。
+- **双向 Hero-Zoom 实时路由指挥舱**、**120Hz 丝滑供应商优选池**、**4 维算法效能评分引擎**、**全量图表从无到有生长动效**、**单时钟光纤拓扑流** 与 **SWR/引用短路性能优化**。
 
 ---
 
 ## v4.0.0 — 2026-12-08
 > 提交：`43da01a`｜自动打包：`e0d825f`
 
-- 彻底告别单调长列表，升级为「一屏总览驾驶舱 + 2×2 Bento 矩阵 + 多级 Hero-Zoom 详情页」信息架构。
-- 引入二级页面体系：`AnalyticsDetailView`、`RoutingGroupDetailView`、`McpServerDetailView`、`TraceDetailView`、`CandidatePoolDetailView`、`TraceStreamDetailView`。
-- 统一 `Surface.tsx`（`HeroGlassCard` / `SurfaceCard` / `Hairline`）视觉系统，修复暗黑模式下的对比度与可读性问题。
+- 升级为「一屏总览驾驶舱 + 2×2 Bento 矩阵 + 多级 Hero-Zoom 详情页」信息架构，统一 `Surface.tsx` 暗黑自适应视觉系统。
 
 ---
 
 ## v3.3.0 — 2026-12-08
 > 提交：`4d00cbe`｜自动打包：`48ec47b`
 
-- 新增深色指挥舱风格实时轨迹卡片、流光导管动画与严格按提供商合并的候选路由池。
-- 引入 GitHub Actions 自动打包流水线（`.github/workflows/pack-magpie.yml`）输出 `dist/magpie-dashboard.scripting`。
+- 新增深色指挥舱风格实时轨迹卡片、流光导管动画、按提供商合并候选池与 GitHub Actions 自动打包流水线。
