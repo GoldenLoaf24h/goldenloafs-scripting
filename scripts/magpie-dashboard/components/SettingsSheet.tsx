@@ -65,7 +65,7 @@ export function SettingsSheet(props: {
     const parsed = parseMagpieConnectionInput(rawUrl, webKey)
     if (!parsed.baseUrl) {
       hapticError()
-      show({ ok: false, text: "请输入 HTTPS 控制台地址（局域网支持 HTTP）。" })
+      show({ ok: false, text: "请输入 HTTPS 控制台地址（局域网或 Tailscale 支持 HTTP）。" })
       return
     }
     if (!parsed.webKey) {
@@ -123,13 +123,13 @@ export function SettingsSheet(props: {
           header={<Text>远程控制台连接</Text>}
           footer={
             <Text>
-              支持直接粘贴完整「https://magpie-admin.../?k=密钥」链接，脚本自动拆解并仅将密钥保存在系统 Keychain。
+              支持直接粘贴完整「https://your-host.ts.net:3430/?k=密钥」或局域网/Tailscale IP 链接，脚本自动拆解并仅将密钥保存在系统 Keychain。
             </Text>
           }
         >
           <TextField
             title="控制台地址"
-            prompt="https://magpie-admin.example.com"
+            prompt="https://host.tailxxxx.ts.net:3430"
             value={rawUrl}
             onChanged={handleUrlChanged}
             disabled={testing}

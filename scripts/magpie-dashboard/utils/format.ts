@@ -286,7 +286,7 @@ export function shortModelName(raw?: string): string {
 
 /**
  * 智能解析用户粘贴的 Magpie 远程地址：
- * 支持直接粘贴完整链接 `https://magpie-admin.example.com/?k=xxxx`，
+ * 支持直接粘贴完整链接 `https://host.ts.net:3430/?k=xxxx` 或局域网/Tailscale IP 链接，
  * 自动分离 baseUrl 与 webKey，避免手动拆参数。
  */
 export function parseMagpieConnectionInput(
@@ -309,10 +309,24 @@ export function parseMagpieConnectionInput(
 
 export function isLocalHost(host: string): boolean {
   const name = host.toLowerCase().replace(/\.$/, "")
-  if (name === "localhost" || name === "[::1]" || name.endsWith(".local")) return true
+  if (
+    name === "localhost" ||
+    name === "[::1]" ||
+    name.endsWith(".local") ||
+    name.endsWith(".ts.net") ||
+    name.startsWith("[fd7a:115c:a1e0:")
+  ) {
+    return true
+  }
   const parts = name.split(".")
   if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)) return false
   const [first, second] = parts.map(Number)
-  return first === 10 || first === 127 || (first === 192 && second === 168) ||
-    (first === 172 && second >= 16 && second <= 31) || (first === 169 && second === 254)
+  return (
+    first === 10 ||
+    first === 127 ||
+    (first === 100 && second >= 64 && second <= 127) ||
+    (first === 192 && second === 168) ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 169 && second === 254)
+  )
 }

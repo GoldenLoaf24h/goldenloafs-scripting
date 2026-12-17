@@ -73,7 +73,7 @@ export class MagpieRemoteClient {
       })
     }
     if (status === 403) {
-      return new MagpieApiError("远程网关拒绝了本次请求：请确认控制台链接有效，且 Cloudflare 未拦截当前网络。", {
+      return new MagpieApiError("远程网关拒绝了本次请求：请确认控制台链接与密钥有效，且 Tailscale 或反向代理策略未拦截当前访问。", {
         status,
         code: "forbidden",
         isAuthError: true,
@@ -117,7 +117,7 @@ export class MagpieRemoteClient {
       })
     } catch {
       throw new MagpieApiError(
-        "无法连接远程 Magpie，请检查网络和控制台地址。",
+        "无法连接远程 Magpie，请检查网络、Tailscale 连通状态与控制台地址。",
         { code: "network_error", isNetworkError: true }
       )
     }
