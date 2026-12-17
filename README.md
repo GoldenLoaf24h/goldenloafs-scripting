@@ -10,7 +10,7 @@
 
 在 iOS **Scripting** App →「导入远程脚本」中粘贴以下纯文本链接即可安装或更新：
 
-### Magpie Dashboard（当前版本 `v6.2.2`）
+### Magpie Dashboard（当前版本 `v6.2.3`）
 
 ```text
 https://raw.githubusercontent.com/GoldenLoaf24h/goldenloafs-scripting/main/dist/magpie-dashboard.scripting
@@ -45,7 +45,7 @@ goldenloafs-scripting/
 ├── memory/                          # 持久化开发记忆（与 AI 长期记忆双向同步）
 ├── logs/                            # 版本变更日志与滚动研发日志
 ├── scripts/
-│   └── magpie-dashboard/            # Magpie Dashboard 源码（v6.2.2，29 个 TS/TSX + 63 个图标）
+│   └── magpie-dashboard/            # Magpie Dashboard 源码（v6.2.3，29 个 TS/TSX + 63 个图标）
 ├── dist/
 │   └── magpie-dashboard.scripting   # CI 自动构建产物（勿手动编辑）
 └── tools/
@@ -58,7 +58,7 @@ goldenloafs-scripting/
 
 | 脚本 | 路径 | 当前版本 | 说明 |
 | --- | --- | --- | --- |
-| **Magpie Dashboard** | `scripts/magpie-dashboard/` | `6.2.2` | Magpie 远程监控与管控看板：主页 Hero 与三端/锁屏小组件采用「消耗 Token 首位 + 费用/缓存率玻璃遥测条」视觉层次，12 根脉冲柱状图算法/比例 100% 同步并在今日数据更新时自动刷新小组件；内置 0ms 磁盘 SWR 冷启动秒开、16ms ProMotion 波次调度与单层根 Push + 原生 Sheet 零死锁导航 |
+| **Magpie Dashboard** | `scripts/magpie-dashboard/` | `6.2.3` | Magpie 远程监控与管控看板：原生兼容 Tailscale 域名（`*.ts.net`）与 `100.64.0.0/10` 内网直连；主页 Hero 与三端/锁屏小组件采用「消耗 Token 首位 + 费用/缓存率玻璃遥测条」视觉层次，12 根脉冲柱状图 100% 同步；内置 0ms 磁盘 SWR 冷启动秒开、16ms ProMotion 波次调度与单层根 Push + 原生 Sheet 零死锁导航 |
 
 ---
 

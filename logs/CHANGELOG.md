@@ -2,6 +2,15 @@
 
 ---
 
+## v6.2.3 — 2026-12-17
+> 提交：`5a5a851`｜自动打包：`32813b4`
+
+### Tailscale 全面兼容与连接提示优化
+- **Tailscale 网段与域名放行（`utils/format.ts`）**：`isLocalHost()` 新增支持 Tailscale CGNAT IPv4 网段（`100.64.0.0/10`）、Tailscale IPv6 ULA（`[fd7a:115c:a1e0:...]`）与 `.ts.net` 域名，在原生支持 `https://<host>.ts.net:3430/?k=...` 的同时支持 MagicDNS 异常时使用 `http://100.x.x.x:3430/?k=...` 应急直连。
+- **错误与设置提示更新（`services/magpie_client.ts`、`components/SettingsSheet.tsx`）**：移除 HTTP 403 报错中的旧 Cloudflare 文案，替换为 Tailscale / 反向代理连通排查提示；更新设置页输入示例与说明为 Tailscale 域名及内网 IP 样式。
+
+---
+
 ## v6.2.2 — 2026-12-09
 > 提交：`62d413b`｜自动打包：`d5a9faa`
 

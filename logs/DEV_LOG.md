@@ -5,6 +5,18 @@
 
 ---
 
+## 2026-12-17 — 发布 Magpie Dashboard v6.2.3（Tailscale 全面兼容与应急内网 IP 放行）
+
+### 变更背景与细节
+- **网络迁移**：用户将远程访问从 Cloudflare Tunnel 彻底迁移至 Tailscale Serve（`https://windows.tail06311c.ts.net:3430/?k=<Key>`，iPhone 侧由 Loon 接入 Tailscale）。
+- **代码审计与微调**：
+  1. `utils/format.ts`：`isLocalHost()` 扩展放行 Tailscale CGNAT IPv4 网段（`100.64.0.0/10`）、Tailscale IPv6 ULA（`[fd7a:115c:a1e0:...]`）与 `.ts.net` 域名，确保 MagicDNS 波动时可直接输入 `http://100.78.85.65:3430/?k=...` 应急直连。
+  2. `services/magpie_client.ts`：清理 HTTP 403 与网络异常文案中的旧 Cloudflare 引用，更新为 Tailscale / 反向代理排查提示。
+  3. `components/SettingsSheet.tsx`：更新设置页输入框占位示例与底部说明为 Tailscale 域名及内网 IP 样式。
+- **验证与发布**：静态括号平衡校验通过，提交 `5a5a851` 推送至 `main`，9 秒内确认 GitHub Actions 自动打包 `32813b4` 落地，同步云端知识库与 AI 长期记忆。
+
+---
+
 ## 2026-12-09 — 发布 Magpie Dashboard v6.2.2（小组件脉冲柱状图与主页 Hero 100% 同步 + 自动重载）
 
 ### 问题截图比对与根因定位
@@ -139,7 +151,8 @@
 
 ## 后续 Backlog（v6.3+ 规划）
 
-- [ ] **真机手感微调**：在真机实测 v6.2.2 的 Token 首位视觉层次、主页与小组件 12 根柱状图同步波形、0ms 磁盘 SWR 秒开与 16ms 动效手感。
+- [ ] **真机手感微调**：在真机实测 v6.2.3 的 Tailscale 域名/IP 连接体验、Token 首位视觉层次与主页/小组件 12 根柱状图同步波形。
+- [ ] **3D 悬浮微转卡片 & Apple Intelligence 集成探索**：评估基于 `rotation3DEffect` + `headphone_motion_manager` 与 `language_model_session`（iOS 26 端侧模型）打造 3D Hero 卡片与本地战报锐评/自然语言查询。
 - [ ] **清理 v5 历史残留未使用组件**：清理 `Badges.tsx`、`GlassSurface.tsx`、`InsightsTab.tsx`、`SegmentedControl.tsx`、`States.tsx` 等 v5 遗留未引用文件，进一步缩小 `.scripting` 包体积。
 - [ ] **iOS 26 Liquid Glass 增强**：参考 `docs/scripting-ui-motion-guide.md`，在支持 iOS 26+ 的设备上为顶部指挥舱与悬浮状态胶囊按需启用 `glassEffect` + `UIGlass.regular().interactive(true)`。
 - [ ] **多脚本 CI 泛化**：后续若新增第二个 Scripting 脚本，将 `.github/workflows/pack-magpie.yml` 升级为遍历 `scripts/*` 的矩阵/通用自动打包工作流。

@@ -7,7 +7,7 @@
 
 ## 1. 开发者环境与工作流偏好
 
-- **主机环境**：原生 Windows（PowerShell），不使用 WSL2；网络环境为 Clash TUN + 校园网兼容。
+- **主机环境**：原生 Windows（PowerShell），不使用 WSL2；网络环境为 Clash TUN + Tailscale（已由 Cloudflare Tunnel 全面迁移至 Tailscale Serve，iPhone 通过 Loon 接入 Tailscale）。
 - **沟通风格**：始终使用简体中文，结论先行、严谨核查、避免空洞夸赞；不主动使用昵称。
 - **工具链**：使用 GitHub 仓库 `GoldenLoaf24h/goldenloafs-scripting` 作为脚本源码 + 自动打包 + 云端知识库；优先通过 GitHub MCP 推送并触发 Actions 自动打包。
 - **交付格式**：向用户提供 Scripting 导入用的 Raw 链接时，必须放在 `text` 代码块中，防止客户端点击触发 Google 搜索页（曾导致 `Content-Type: text/html; charset=GB2312` 下载失败）。
@@ -54,12 +54,15 @@
 - `WidgetSnapshotPayload` 新增可选字段 `todayTotalTokens?`、`todayCacheReadTokens?`、`todayInputTokens?`、`todayOutputTokens?`（保持可选以向后兼容旧缓存）。
 - `SmallWidget` 禁止顶栏下方无约束 `<Spacer />` 留白；采用「顶栏状态 + 今日消耗 Token 与入/出胶囊 + `SmartMiniPulseBars` + 底部费用/缓存率玻璃条」紧凑四段布局。
 
-### 2.7 深浅色适配、视觉层次与数据字段核对
+### 2.7 Tailscale 连接与内网放行规范（v6.2.3）
+- `utils/format.ts` 的 `isLocalHost()` 必须放行 Tailscale CGNAT IPv4 网段（`100.64.0.0/10`）、Tailscale IPv6 ULA（`[fd7a:115c:a1e0:...]`）与 `.ts.net` 域名，确保同时支持 `https://<host>.ts.net:3430/?k=<Key>` 与应急 `http://100.x.x.x:3430/?k=<Key>` 直连。
+
+### 2.8 深浅色适配、视觉层次与数据字段核对
 - 严禁在暗黑模式下硬编码亮色背景卡片，所有表面统一使用系统语义色与 `Surface.tsx` 封装组件。
 - 总览页「账号额度雷达」默认按**充足优先**（`abundant`）排序，提供内联二级 `Menu` 支持 `充足优先 / 告急优先 / 置顶优先 / 名称排序` 实时切换并持久化到 `MagpieSettings.quotaSortMode`。
 - `MagpieProviderEntry` 的计费字段为 `billingKind` / `billing`，账号用户名为 `account?.user`，Key 列表元素字段为 `keyList[].name` / `masked` / `on` / `rest`。
 
-### 2.8 详情页轻量图表与稳定绑定（v6.1.2）
+### 2.9 详情页轻量图表与稳定绑定（v6.1.2）
 - 详情页 45 天余量走势采用纯 SwiftUI `HStack` + `RoundedRectangle` 柱条（最多 20 根），避免高危图表桥接死锁。
 - 每个 Tab 的根 `<List>` 始终稳定传入 `navigationDestination` 对象，仅通过 `isPresented: activeTab === tabId && routeStack.length > 0` 控制显隐。
 
